@@ -378,6 +378,7 @@ export class GameEngine {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onVisibility);
   }
 
@@ -386,6 +387,7 @@ export class GameEngine {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibility);
     if (this.selfTagTex) {
       this.selfTagTex.dispose();
@@ -408,9 +410,40 @@ export class GameEngine {
     this.renderer.setSize(w, h);
   };
 
-  private onVisibility = (): void => {
-    if (document.hidden && this.phase === 'playing' && !this.mpActive && !this.onlineActive) {
+  public clearInputs(): void {
+    this.keys.clear();
+    this.touch.left = false;
+    this.touch.right = false;
+    this.touch.gas = false;
+    this.touch.brake = false;
+    this.touch.nitro = false;
+    this.touch.drift = false;
+    this.touch.focus = false;
+    this.touch.horn = false;
+    this.isFocusActive = false;
+    this.isNitroActive = false;
+  }
+
+  private blurActiveButton(): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLButtonElement) {
+      active.blur();
+    }
+  }
+
+  private onWindowBlur = (): void => {
+    this.clearInputs();
+    if (this.phase === 'playing' && !this.mpActive && !this.onlineActive) {
       this.pause();
+    }
+  };
+
+  private onVisibility = (): void => {
+    if (document.hidden) {
+      this.clearInputs();
+      if (this.phase === 'playing' && !this.mpActive && !this.onlineActive) {
+        this.pause();
+      }
     }
   };
 
@@ -418,13 +451,23 @@ export class GameEngine {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     this.audio.unlock();
     const code = e.code;
+
+    // Immediately release held keys on Cmd/Ctrl shortcuts (e.g. Shift+Cmd+4 screenshot) so keys never stick
+    if (e.metaKey || e.ctrlKey || code === 'MetaLeft' || code === 'MetaRight' || code === 'ControlLeft' || code === 'ControlRight') {
+      this.clearInputs();
+      return;
+    }
+
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
       e.preventDefault();
     }
-    const alreadyDown = this.keys.has(code);
-    this.keys.add(code);
 
-    if (alreadyDown) return;
+    // Only track driving keys while actively racing/counting down
+    if (this.phase === 'playing' || this.phase === 'countdown') {
+      this.keys.add(code);
+    }
+
+    if (e.repeat) return;
 
     if (code === 'KeyC') {
       this.cycleCamera();
@@ -446,11 +489,20 @@ export class GameEngine {
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
+    // macOS drops keyup events for keys held while Cmd/Ctrl is released — clear all to prevent stuck inputs
+    if (e.code === 'MetaLeft' || e.code === 'MetaRight' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+      this.clearInputs();
+      return;
+    }
     this.keys.delete(e.code);
   };
 
   public setTouchControl(control: keyof typeof this.touch, active: boolean): void {
     this.audio.unlock();
+    if (active && this.phase !== 'playing' && this.phase !== 'countdown') {
+      this.touch[control] = false;
+      return;
+    }
     this.touch[control] = active;
     if (control === 'horn' && active) this.triggerHorn();
   }
@@ -676,6 +728,8 @@ export class GameEngine {
   public resumeFromOnlineCrash(): void {
     if (!this.onlineActive || !this.onlineCrashPending) return;
     this.audio.unlock();
+    this.blurActiveButton();
+    this.clearInputs();
     const waitSec = Math.max(0, (performance.now() - this.onlineCrashStartMs) / 1000);
     this.onlineLossTimeSec += waitSec;
     this.onlineCrashPending = false;
@@ -1333,12 +1387,36 @@ export class GameEngine {
     return this.playerX;
   }
 
+  public returnToMenu(): void {
+    if (this.onlineActive) {
+      this.leaveOnlineFriend();
+      return;
+    }
+    if (this.mpActive) {
+      this.leaveMultiplayer();
+      return;
+    }
+    this.backToMenu();
+  }
+
   public backToMenu(): void {
     this.audio.unlock();
     this.audio.playUiClick(520);
+    this.clearInputs();
     this.phase = 'menu';
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
+    this.playerVx = 0;
     this.speedMps = 22;
+    this.steerAngle = 0;
+    this.yawVisual = 0;
+    this.rollVisual = 0;
+    this.pitchVisual = 0;
+    this.isFocusActive = false;
+    this.isNitroActive = false;
+    this.isDrifting = false;
+    this.isWrongWay = false;
+    this.cameraShake = 0;
+    this.lastTime = performance.now();
     this.updateCameraVisibility();
     this.emitHud();
   }
@@ -1437,6 +1515,7 @@ export class GameEngine {
   }
 
   private resetRunState(): void {
+    this.clearInputs();
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
     this.playerVx = 0;
     this.speedMps = 20; // Launch straight into moving highway flow!
@@ -1451,6 +1530,8 @@ export class GameEngine {
     this.focus = 1;
     this.isFocusActive = false;
     this.isNitroActive = false;
+    this.highBeamFlashTimer = 0;
+    this.hornCooldown = 0;
     this.score = 0;
     this.cashEarned = 0;
     this.distanceM = 0;
@@ -1470,12 +1551,14 @@ export class GameEngine {
     this.bumpCooldown = 0;
     this.cameraShake = 0;
     this.nearMissPunch = 0;
+    this.lastTime = performance.now();
     this.clearParticles();
     this.traffic.clear();
   }
 
   public startRace(): void {
     this.audio.unlock();
+    this.blurActiveButton();
     if (this.mpActive) {
       this.mpActive = false;
       this.traffic.setSeed(null);
@@ -1499,13 +1582,20 @@ export class GameEngine {
   public reviveAfterCrash(): void {
     if (this.phase !== 'gameover' || this.reviveUsed) return;
     this.audio.unlock();
+    this.blurActiveButton();
+    this.clearInputs();
     this.reviveUsed = true;
     this.traffic.clearAroundPlayer(38);
     this.speedMps = 28;
     this.playerVx = 0;
+    this.steerAngle = 0;
+    this.yawVisual = 0;
+    this.rollVisual = 0;
+    this.pitchVisual = 0;
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
     this.timeRemaining = Math.max(this.timeRemaining, 25);
     this.phase = 'playing';
+    this.lastTime = performance.now();
     this.cameraShake = 0.25;
     this.audio.playCountdown(true);
     this.updateCameraVisibility();
@@ -1514,18 +1604,24 @@ export class GameEngine {
 
   public pause(): void {
     if (this.phase !== 'playing' && this.phase !== 'countdown') return;
+    this.clearInputs();
     this.phase = 'paused';
     this.emitHud();
   }
 
   public resume(): void {
     if (this.phase !== 'paused') return;
+    this.blurActiveButton();
+    this.clearInputs();
+    this.steerAngle = 0;
+    this.playerVx = 0;
     this.phase = 'playing';
     this.lastTime = performance.now();
     this.emitHud();
   }
 
   private endRun(reason: string): void {
+    this.clearInputs();
     this.crashReason = reason;
     this.phase = 'gameover';
     this.cameraShake = 1.1;
@@ -2137,6 +2233,7 @@ export class GameEngine {
         if (this.onlineActive) {
           // Do NOT end the game — stay running while player chooses Leave or Resume!
           if (!this.onlineCrashPending) {
+            this.clearInputs();
             this.onlineCrashPending = true;
             this.onlineMyCrashed = true;
             this.onlineCrashStartMs = performance.now();

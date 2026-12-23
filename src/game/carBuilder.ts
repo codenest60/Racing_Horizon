@@ -509,11 +509,13 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
 
   // ===== CENTER STACK (Toyota Floating Touchscreen + Horizontal AC Vents + Climate Knobs) =====
   const screenCanvas = document.createElement('canvas');
-  screenCanvas.width = 320;
-  screenCanvas.height = 192;
+  screenCanvas.width = 512;
+  screenCanvas.height = 300;
   const screenCtx = screenCanvas.getContext('2d')!;
   const screenTexture = new THREE.CanvasTexture(screenCanvas);
   screenTexture.colorSpace = THREE.SRGBColorSpace;
+  screenTexture.minFilter = THREE.LinearFilter;
+  screenTexture.magFilter = THREE.LinearFilter;
 
   // Floating Toyota touchscreen bezel centered at x = +0.16
   const tabBezel = new THREE.Mesh(
@@ -840,32 +842,139 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
 
     gaugeTexture.needsUpdate = true;
 
-    // Toyota Center Touchscreen Display
+    // Toyota Center Touchscreen Display — full crisp racing telemetry (NOS, FOCUS, Gear, Speed, RPM)
     const sCtx = screenCtx;
-    const bg = sCtx.createLinearGradient(0, 0, 320, 192);
-    bg.addColorStop(0, '#0f172a');
-    bg.addColorStop(1, '#1e293b');
+    const sw = 512;
+    const sh = 300;
+    const bg = sCtx.createLinearGradient(0, 0, sw, sh);
+    bg.addColorStop(0, '#060c18');
+    bg.addColorStop(1, '#0f172a');
     sCtx.fillStyle = bg;
-    sCtx.fillRect(0, 0, 320, 192);
+    sCtx.fillRect(0, 0, sw, sh);
+
+    const drawRoundRect = (x: number, y: number, w: number, h: number, r: number) => {
+      sCtx.beginPath();
+      sCtx.moveTo(x + r, y);
+      sCtx.lineTo(x + w - r, y);
+      sCtx.quadraticCurveTo(x + w, y, x + w, y + r);
+      sCtx.lineTo(x + w, y + h - r);
+      sCtx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      sCtx.lineTo(x + r, y + h);
+      sCtx.quadraticCurveTo(x, y + h, x, y + h - r);
+      sCtx.lineTo(x, y + r);
+      sCtx.quadraticCurveTo(x, y, x + r, y);
+      sCtx.closePath();
+    };
+
+    // Subtle outer border glow
+    sCtx.strokeStyle = p.isWrongWay ? 'rgba(239, 68, 68, 0.7)' : 'rgba(56, 189, 248, 0.28)';
+    sCtx.lineWidth = 4;
+    sCtx.strokeRect(2, 2, sw - 4, sh - 4);
 
     // Top status bar
-    sCtx.fillStyle = p.accent;
-    sCtx.fillRect(0, 0, 320, 34);
+    sCtx.fillStyle = p.isWrongWay ? '#b91c1c' : p.accent;
+    sCtx.fillRect(0, 0, sw, 44);
     sCtx.fillStyle = '#ffffff';
-    sCtx.font = 'bold 16px sans-serif';
+    sCtx.font = '900 20px sans-serif';
     sCtx.textAlign = 'left';
-    sCtx.fillText('RACING HORIZON', 14, 22);
+    sCtx.fillText(p.isWrongWay ? 'WRONG WAY' : 'RACING HORIZON', 18, 29);
     sCtx.textAlign = 'right';
-    sCtx.fillText(p.highBeam ? 'HIGH BEAM' : 'AUTO', 306, 22);
+    sCtx.fillStyle = p.combo > 1 ? '#fef08a' : '#f8fafc';
+    sCtx.fillText(p.combo > 1 ? `x${p.combo} COMBO` : p.highBeam ? 'HIGH BEAM' : 'AUTO', sw - 18, 29);
 
+    // NOS & FOCUS bars (top row, matching external HUD)
+    const barY = 78;
+    const barW = 224;
+    const barH = 16;
+    const nitroRatio = Math.max(0, Math.min(1, p.nitro));
+    const focusRatio = Math.max(0, Math.min(1, p.focus));
+
+    // NOS
+    sCtx.textAlign = 'left';
+    sCtx.fillStyle = '#38bdf8';
+    sCtx.font = '900 17px sans-serif';
+    sCtx.fillText('NOS', 22, 68);
+    sCtx.textAlign = 'right';
+    sCtx.fillStyle = '#bae6fd';
+    sCtx.font = '800 15px monospace';
+    sCtx.fillText(`${Math.round(nitroRatio * 100)}%`, 22 + barW, 68);
+    sCtx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    drawRoundRect(22, barY, barW, barH, 8);
+    sCtx.fill();
+    if (nitroRatio > 0.01) {
+      const nGrad = sCtx.createLinearGradient(22, 0, 22 + barW, 0);
+      nGrad.addColorStop(0, '#0284c7');
+      nGrad.addColorStop(1, '#38bdf8');
+      sCtx.fillStyle = nGrad;
+      drawRoundRect(22, barY, Math.max(12, barW * nitroRatio), barH, 8);
+      sCtx.fill();
+    }
+
+    // FOCUS
+    const fX = 266;
+    sCtx.textAlign = 'left';
+    sCtx.fillStyle = '#c084fc';
+    sCtx.font = '900 17px sans-serif';
+    sCtx.fillText('FOCUS', fX, 68);
+    sCtx.textAlign = 'right';
+    sCtx.fillStyle = '#e9d5ff';
+    sCtx.font = '800 15px monospace';
+    sCtx.fillText(`${Math.round(focusRatio * 100)}%`, fX + barW, 68);
+    sCtx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    drawRoundRect(fX, barY, barW, barH, 8);
+    sCtx.fill();
+    if (focusRatio > 0.01) {
+      const fGrad = sCtx.createLinearGradient(fX, 0, fX + barW, 0);
+      fGrad.addColorStop(0, '#7e22ce');
+      fGrad.addColorStop(1, '#c084fc');
+      sCtx.fillStyle = fGrad;
+      drawRoundRect(fX, barY, Math.max(12, barW * focusRatio), barH, 8);
+      sCtx.fill();
+    }
+
+    // Center Gear Badge
+    drawRoundRect(28, 128, 86, 86, 18);
+    sCtx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+    sCtx.fill();
+    sCtx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+    sCtx.lineWidth = 4;
+    sCtx.stroke();
+    sCtx.fillStyle = '#7dd3fc';
+    sCtx.font = '900 52px sans-serif';
     sCtx.textAlign = 'center';
-    sCtx.fillStyle = p.combo > 1 ? '#fde047' : '#f8fafc';
-    sCtx.font = '900 54px monospace';
-    sCtx.fillText(p.combo > 1 ? `x${p.combo}` : `${Math.round(p.speedKmh)}`, 160, 114);
+    sCtx.fillText(`${p.gear}`, 71, 189);
 
-    sCtx.fillStyle = p.isWrongWay ? '#f87171' : '#94a3b8';
-    sCtx.font = 'bold 18px sans-serif';
-    sCtx.fillText(p.isWrongWay ? 'WRONG WAY WARNING' : p.combo > 1 ? 'COMBO ACTIVE' : 'KM/H • HIGHWAY', 160, 158);
+    // Big Crisp Digital Speed Readout
+    sCtx.textAlign = 'right';
+    sCtx.fillStyle = p.isWrongWay ? '#fecaca' : '#f8fafc';
+    sCtx.font = '900 124px monospace';
+    sCtx.fillText(String(Math.round(p.speedKmh)).padStart(3, '0'), 398, 210);
+
+    // KM/H unit
+    sCtx.textAlign = 'left';
+    sCtx.fillStyle = '#94a3b8';
+    sCtx.font = '900 26px sans-serif';
+    sCtx.fillText('KM/H', 410, 206);
+
+    // Bottom RPM Progress Bar (green -> yellow -> orange -> red)
+    const rpmX = 22;
+    const rpmY = 248;
+    const rpmW = sw - 44;
+    const rpmH = 22;
+    const rpmClamped = Math.max(0, Math.min(1, p.rpmRatio));
+    sCtx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    drawRoundRect(rpmX, rpmY, rpmW, rpmH, 11);
+    sCtx.fill();
+    if (rpmClamped > 0.01) {
+      const rGrad = sCtx.createLinearGradient(rpmX, 0, rpmX + rpmW, 0);
+      rGrad.addColorStop(0, '#22c55e');
+      rGrad.addColorStop(0.55, '#eab308');
+      rGrad.addColorStop(0.82, '#f97316');
+      rGrad.addColorStop(1, '#ef4444');
+      sCtx.fillStyle = rGrad;
+      drawRoundRect(rpmX, rpmY, Math.max(16, rpmW * rpmClamped), rpmH, 11);
+      sCtx.fill();
+    }
     screenTexture.needsUpdate = true;
   };
 

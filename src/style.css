@@ -711,15 +711,25 @@ html, body, #app, #canvas-root {
 
 .speed-cluster {
   border-radius: 12px;
-  padding: 7px 12px;
-  min-width: 168px;
-  background: rgba(6, 12, 24, 0.58);
+  padding: 6px 11px;
+  min-width: 162px;
+  margin-bottom: 58px; /* Clears floating "Powered by Netlify" badge on far-right edge without blocking road */
+  background: rgba(6, 12, 24, 0.62);
+}
+/* In cockpit view, all speed/NOS/FOCUS/gear/RPM data lives on the car's 3D dashboard monitor */
+#hud-overlay.in-cockpit .speed-cluster {
+  display: none;
+}
+@media (min-width: 769px) {
+  #hud-overlay.in-cockpit .online-chat {
+    bottom: 70px;
+  }
 }
 .meter-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .m-label {
   font-size: 0.58rem;
@@ -755,7 +765,7 @@ html, body, #app, #canvas-root {
   border-radius: 6px;
 }
 .speed-num {
-  font-size: 2.35rem;
+  font-size: 2.1rem;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -1268,7 +1278,7 @@ html, body, #app, #canvas-root {
 .online-chat {
   position: fixed;
   right: 16px;
-  bottom: 126px;
+  bottom: 168px;
   width: 238px;
   border-radius: 12px;
   background: rgba(6, 12, 24, 0.28);

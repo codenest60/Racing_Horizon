@@ -235,8 +235,12 @@ function updateHud(h: HudSnapshot): void {
   mpOverlay.classList.toggle('hidden', h.phase !== 'multiplayer');
   onlineOverlay.classList.toggle('hidden', h.phase !== 'online');
   hudOverlay.classList.toggle('hidden', h.phase !== 'playing' && h.phase !== 'countdown' && h.phase !== 'paused');
+  hudOverlay.classList.toggle('in-cockpit', h.camera === 'cockpit');
   pauseOverlay.classList.toggle('hidden', h.phase !== 'paused');
   gameoverOverlay.classList.toggle('hidden', h.phase !== 'gameover');
+  if (h.phase !== 'playing' && h.phase !== 'countdown' && activeTouchPointers.size > 0) {
+    activeTouchPointers.clear();
+  }
   $('btn-pause-restart').classList.toggle('hidden', h.mp.active || h.online.active);
   const isMpHost = h.mp.active && h.mp.role === 'host';
   $('btn-hud-host-close').classList.toggle('hidden', !isMpHost);
@@ -892,10 +896,7 @@ $('btn-hud-pause').addEventListener('click', () => engine.pause());
 // Wire Pause modal
 $('btn-resume').addEventListener('click', () => engine.resume());
 $('btn-pause-restart').addEventListener('click', () => engine.startRace());
-$('btn-pause-menu').addEventListener('click', () => {
-  engine.leaveOnlineFriend();
-  engine.leaveMultiplayer();
-});
+$('btn-pause-menu').addEventListener('click', () => engine.returnToMenu());
 
 // Wire Game Over modal
 $('btn-revive').addEventListener('click', () => engine.reviveAfterCrash());
@@ -906,13 +907,11 @@ $('btn-go-garage').addEventListener('click', () => {
   engine.openGarage();
   renderGarage();
 });
-$('btn-go-menu').addEventListener('click', () => {
-  engine.leaveOnlineFriend();
-  engine.leaveMultiplayer();
-});
+$('btn-go-menu').addEventListener('click', () => engine.returnToMenu());
 
-// Wire mobile touch buttons
-const touchBindings: { id: string; key: 'left' | 'right' | 'gas' | 'brake' | 'nitro' | 'drift' | 'focus' | 'horn' }[] = [
+// Wire mobile touch buttons with per-pointer tracking so inputs never get stuck on overlays/multi-touch
+type TouchKey = 'left' | 'right' | 'gas' | 'brake' | 'nitro' | 'drift' | 'focus' | 'horn';
+const touchBindings: { id: string; key: TouchKey }[] = [
   { id: 't-left', key: 'left' },
   { id: 't-right', key: 'right' },
   { id: 't-gas', key: 'gas' },
@@ -922,22 +921,62 @@ const touchBindings: { id: string; key: 'left' | 'right' | 'gas' | 'brake' | 'ni
   { id: 't-focus', key: 'focus' },
   { id: 't-horn', key: 'horn' },
 ];
+const activeTouchPointers = new Map<number, TouchKey>();
+
+function syncTouchKeyState(key: TouchKey): void {
+  let stillHeld = false;
+  for (const k of activeTouchPointers.values()) {
+    if (k === key) {
+      stillHeld = true;
+      break;
+    }
+  }
+  engine.setTouchControl(key, stillHeld);
+}
+
+function clearAllTouchPointers(): void {
+  if (activeTouchPointers.size === 0) return;
+  activeTouchPointers.clear();
+  engine.clearInputs();
+}
 
 for (const tb of touchBindings) {
   const el = $(tb.id);
-  const start = (e: Event) => {
+  const start = (e: PointerEvent) => {
     e.preventDefault();
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore unsupported capture errors
+    }
+    activeTouchPointers.set(e.pointerId, tb.key);
     engine.setTouchControl(tb.key, true);
   };
-  const end = (e: Event) => {
+  const end = (e: PointerEvent) => {
     e.preventDefault();
-    engine.setTouchControl(tb.key, false);
+    const key = activeTouchPointers.get(e.pointerId);
+    if (!key) return;
+    activeTouchPointers.delete(e.pointerId);
+    syncTouchKeyState(key);
   };
   el.addEventListener('pointerdown', start);
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
-  el.addEventListener('pointerleave', end);
+  el.addEventListener('lostpointercapture', end);
 }
+window.addEventListener('pointerup', (e) => {
+  const key = activeTouchPointers.get(e.pointerId);
+  if (!key) return;
+  activeTouchPointers.delete(e.pointerId);
+  syncTouchKeyState(key);
+});
+window.addEventListener('pointercancel', (e) => {
+  const key = activeTouchPointers.get(e.pointerId);
+  if (!key) return;
+  activeTouchPointers.delete(e.pointerId);
+  syncTouchKeyState(key);
+});
+window.addEventListener('blur', clearAllTouchPointers);
 
 // Initial HUD sync
 engine.emitHud();
