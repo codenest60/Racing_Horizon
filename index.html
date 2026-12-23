@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Racing Horizon — Highway Traffic Racer</title>
+    <meta name="description" content="High-speed 3D highway traffic cutter with cockpit view, live rearview mirror, drifting, smart blinking AI, horn yield, Day/Sunset/Night Rain themes." />
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-root"></div>
+
+      <!-- Atmospheric screen overlays -->
+      <div id="speed-lines" aria-hidden="true"></div>
+      <div id="focus-vignette" aria-hidden="true"></div>
+      <div id="rain-overlay" aria-hidden="true"></div>
+
+      <!-- Floating callouts (Near Miss, Insane Cut, Combo, Drift, Yield, Checkpoint) -->
+      <div id="callout-layer" aria-live="polite"></div>
+
+      <!-- MAIN MENU OVERLAY -->
+      <section id="menu-overlay" class="overlay">
+        <div class="menu-topbar">
+          <div class="brand">
+            <span class="brand-badge">3D</span>
+            <div>
+              <h1>RACING HORIZON</h1>
+              <p class="tagline">NO-HESI HIGHWAY RUNNER</p>
+            </div>
+          </div>
+
+          <div class="menu-topbar-right">
+            <button id="btn-manual" class="manual-pill-btn" title="Gameplay Manual">
+              <span>📖</span>
+              <span>MANUAL</span>
+            </button>
+            <label class="name-pill" title="Set your player name">
+              <span class="name-label">PLAYER NAME</span>
+              <input id="menu-player-name" type="text" maxlength="16" placeholder="YOUR NAME" autocomplete="off" />
+            </label>
+            <div class="wallet-pill">
+              <span class="cash-icon">$</span>
+              <span id="menu-cash">0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="menu-center-spacer"></div>
+
+        <div class="menu-bottom glass-panel">
+          <div class="selector-row">
+            <div class="selector-group">
+              <span class="label">ENVIRONMENT</span>
+              <div class="segmented" id="menu-theme-group">
+                <button data-theme="day" class="seg-btn active">☀ Day</button>
+                <button data-theme="sunset" class="seg-btn">🌇 Sunset</button>
+                <button data-theme="night" class="seg-btn">🌧 Night Rain</button>
+              </div>
+            </div>
+
+            <div class="selector-group">
+              <span class="label">MODE</span>
+              <div class="segmented" id="menu-mode-group">
+                <button data-mode="endless" class="seg-btn active">Endless</button>
+                <button data-mode="timeattack" class="seg-btn">Time Attack</button>
+                <button data-mode="cruise" class="seg-btn">Free Cruise</button>
+              </div>
+            </div>
+
+            <div class="selector-group">
+              <span class="label">TRAFFIC</span>
+              <div class="segmented" id="menu-traffic-group">
+                <button data-traffic="oneway" class="seg-btn">One-Way</button>
+                <button data-traffic="twoway" class="seg-btn active">Two-Way</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-actions">
+            <button id="btn-garage" class="btn btn-secondary">
+              <span>GARAGE</span>
+              <small id="menu-car-name">KAIRO GT-R</small>
+            </button>
+            <button id="btn-multiplayer" class="btn btn-accent">
+              <span>PLAY WITH FRIENDS</span>
+              <small>HOST &amp; JOIN CODE</small>
+            </button>
+            <button id="btn-online-friend" class="btn btn-online">
+              <span>PLAY ONLINE</span>
+              <small>10 PLAYERS • 20 KM</small>
+            </button>
+            <button id="btn-play" class="btn btn-primary">
+              <span>RACE NOW</span>
+              <small>BEST: <b id="menu-best">0</b></small>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- GARAGE OVERLAY -->
+      <section id="garage-overlay" class="overlay hidden">
+        <div class="garage-topbar">
+          <button id="btn-garage-back" class="btn btn-ghost">← BACK</button>
+          <h2>GARAGE & TUNING</h2>
+          <div class="wallet-pill">
+            <span class="cash-icon">$</span>
+            <span id="garage-cash">0</span>
+          </div>
+        </div>
+
+        <div class="garage-side glass-panel">
+          <div class="garage-section">
+            <span class="label">SELECT CAR</span>
+            <div id="car-list" class="car-list"></div>
+          </div>
+
+          <div class="garage-section">
+            <span class="label">PAINT</span>
+            <div id="paint-list" class="paint-list"></div>
+          </div>
+
+          <div class="garage-section">
+            <span class="label">PERFORMANCE UPGRADES</span>
+            <div id="upgrade-list" class="upgrade-list"></div>
+          </div>
+
+          <button id="btn-garage-race" class="btn btn-primary full-width">RACE WITH THIS CAR</button>
+        </div>
+      </section>
+
+      <!-- PLAY WITH FRIENDS MULTIPLAYER LOBBY OVERLAY -->
+      <section id="mp-overlay" class="overlay hidden">
+        <div class="garage-topbar">
+          <button id="btn-mp-back" class="btn btn-ghost">← BACK</button>
+          <h2>PLAY WITH FRIENDS</h2>
+          <div class="wallet-pill mp-status-pill">
+            <span id="mp-transport-badge">OFFLINE</span>
+          </div>
+        </div>
+
+        <div class="mp-lobby glass-panel">
+          <div class="mp-status-box" id="mp-status-box">
+            <span class="mp-status-dot" id="mp-status-dot"></span>
+            <span id="mp-status-text">Host a room to get a 6-digit numeric code (valid 5 min) or join with a code.</span>
+          </div>
+
+          <div class="mp-connect-grid">
+            <div class="mp-card">
+              <div class="mp-card-head">
+                <span class="label">HOST A GAME</span>
+                <span id="mp-code-timer" class="mp-code-timer hidden">05:00</span>
+              </div>
+              <div class="mp-code-display">
+                <span id="mp-host-code">------</span>
+                <button id="btn-mp-copy" class="icon-btn" title="Copy Join Code">COPY</button>
+              </div>
+              <button id="btn-mp-host" class="btn btn-primary full-width">CREATE ROOM</button>
+            </div>
+
+            <div class="mp-card">
+              <span class="label">JOIN WITH NUMERIC CODE</span>
+              <input id="mp-join-input" class="mp-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-DIGIT CODE" autocomplete="off" />
+              <button id="btn-mp-join" class="btn btn-accent full-width">JOIN ROOM</button>
+            </div>
+          </div>
+
+          <div class="mp-settings">
+            <div class="selector-group">
+              <span class="label">MATCH MODE</span>
+              <div class="segmented" id="mp-mode-group">
+                <button data-mpmode="distance" class="seg-btn active">Distance</button>
+                <button data-mpmode="timer" class="seg-btn">Timer</button>
+                <button data-mpmode="infinity" class="seg-btn">Infinity</button>
+              </div>
+            </div>
+
+            <div class="selector-group" id="mp-distance-row">
+              <span class="label">TARGET DISTANCE</span>
+              <div class="segmented" id="mp-dist-group">
+                <button data-dist="1000" class="seg-btn">1 km</button>
+                <button data-dist="2000" class="seg-btn active">2 km</button>
+                <button data-dist="3000" class="seg-btn">3 km</button>
+                <button data-dist="5000" class="seg-btn">5 km</button>
+              </div>
+            </div>
+
+            <div class="selector-group hidden" id="mp-timer-row">
+              <span class="label">MATCH TIMER</span>
+              <div class="segmented" id="mp-time-group">
+                <button data-time="60" class="seg-btn">60s</button>
+                <button data-time="90" class="seg-btn active">90s</button>
+                <button data-time="120" class="seg-btn">120s</button>
+                <button data-time="180" class="seg-btn">180s</button>
+              </div>
+            </div>
+
+            <div class="selector-row">
+              <div class="selector-group">
+                <span class="label">ENVIRONMENT</span>
+                <div class="segmented" id="mp-theme-group">
+                  <button data-mptheme="day" class="seg-btn active">☀ Day</button>
+                  <button data-mptheme="sunset" class="seg-btn">🌇 Sunset</button>
+                  <button data-mptheme="night" class="seg-btn">🌧 Night</button>
+                </div>
+              </div>
+
+              <div class="selector-group">
+                <span class="label">TRAFFIC</span>
+                <div class="segmented" id="mp-traffic-group">
+                  <button data-mptraffic="oneway" class="seg-btn">One-Way</button>
+                  <button data-mptraffic="twoway" class="seg-btn active">Two-Way</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mp-roster-box">
+            <div class="mp-roster-head">
+              <span class="label">PLAYERS IN ROOM</span>
+              <span id="mp-player-count" class="mp-player-count">1 / 10</span>
+            </div>
+            <div id="mp-roster-list" class="online-roster"></div>
+          </div>
+
+          <div class="mp-lobby-actions">
+            <button id="btn-mp-start" class="btn btn-primary full-width" disabled>WAITING FOR FRIENDS...</button>
+            <button id="btn-mp-close-game" class="btn btn-danger hidden">CLOSE GAME</button>
+          </div>
+          <p class="mp-hint" id="mp-guest-hint">Each friend joins from their own PC using the 6-digit code (valid for 5 minutes). Host controls the room.</p>
+        </div>
+      </section>
+
+      <!-- 10-PLAYER PLAY ONLINE FRIEND LOBBY -->
+      <section id="online-overlay" class="overlay hidden">
+        <div class="garage-topbar">
+          <button id="btn-online-back" class="btn btn-ghost">← BACK</button>
+          <h2>PLAY ONLINE FRIEND • 20 KM</h2>
+          <div class="wallet-pill mp-status-pill">
+            <span id="online-transport-badge">10P</span>
+          </div>
+        </div>
+
+        <div class="mp-lobby glass-panel online-lobby">
+          <div class="online-name-row online-name-readonly">
+            <span class="label">PLAYER</span>
+            <span class="online-name-badge" id="online-name-display">RACER</span>
+            <small class="online-name-hint">Set on Home Page</small>
+          </div>
+
+          <div class="mp-status-box">
+            <span class="mp-status-dot waiting" id="online-status-dot"></span>
+            <span id="online-status-text">Waiting for real players (1/10)...</span>
+            <span class="online-timer-pill" id="online-lobby-timer">1/10</span>
+          </div>
+
+          <div class="online-roster" id="online-roster"></div>
+
+          <div class="online-wait-banner" id="online-wait-banner">
+            <strong>WAITING FOR AT LEAST 1 FRIEND</strong>
+            <small>Start anytime once 2+ players join, or auto-start at 10/10.</small>
+          </div>
+          <button id="btn-online-start" class="btn btn-primary full-width" disabled>WAITING FOR AT LEAST 1 FRIEND...</button>
+          <p class="mp-hint">Players who leave are removed from the scoreboard. Press <kbd>Enter</kbd> to chat in-game.</p>
+        </div>
+      </section>
+
+      <!-- IN-GAME HUD -->
+      <section id="hud-overlay" class="hidden">
+        <div class="hud-top">
+          <div class="hud-stats">
+            <div class="hud-card score-card">
+              <span class="hud-label">SCORE</span>
+              <span id="hud-score" class="hud-value">0</span>
+            </div>
+            <div class="hud-card">
+              <span class="hud-label">DIST</span>
+              <span id="hud-dist" class="hud-value">0m</span>
+            </div>
+            <div class="hud-card" id="hud-timer-card" style="display: none;">
+              <span class="hud-label">TIME</span>
+              <span id="hud-timer" class="hud-value">90s</span>
+            </div>
+            <div class="hud-card combo-card hidden" id="hud-combo-card">
+              <span class="hud-label">COMBO</span>
+              <span id="hud-combo" class="hud-value">x2</span>
+              <div class="combo-bar-track"><div id="hud-combo-fill" class="combo-bar-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="hud-alerts">
+            <div id="wrong-way-banner" class="alert-banner hidden">⚠ WRONG WAY • 2.5x BONUS</div>
+            <div id="drift-banner" class="drift-banner hidden">DRIFT +<span id="drift-live">0</span></div>
+          </div>
+
+          <div class="hud-quick-actions">
+            <div class="hud-cash-badge">+$<span id="hud-cash-earned">0</span></div>
+            <button id="btn-hud-host-close" class="icon-btn danger-btn hidden" title="Close Game for Everyone">✕ OFF</button>
+            <button id="btn-hud-cam" class="icon-btn" title="Switch Camera (C)">🎥 <span id="hud-cam-label">COCKPIT</span></button>
+            <button id="btn-hud-theme" class="icon-btn" title="Switch Sky (T)">🌇</button>
+            <button id="btn-hud-mute" class="icon-btn" title="Mute (M)">🔊</button>
+            <button id="btn-hud-pause" class="icon-btn" title="Pause (P)">⏸</button>
+          </div>
+        </div>
+
+        <!-- Live Corner Minimap (Multiplayer / Online 10P) -->
+        <div id="mp-minimap-wrap" class="mp-minimap glass-panel hidden">
+          <canvas id="mp-minimap" width="128" height="196"></canvas>
+          <div class="mp-mini-meta" id="mp-mini-meta"></div>
+        </div>
+
+        <!-- Compact Glass Live Chat (Bottom-Right above Speedometer) -->
+        <div id="online-chat-widget" class="online-chat hidden">
+          <div class="online-chat-head">
+            <span>💬 CHAT</span>
+            <button id="btn-chat-toggle" class="chat-toggle-btn" title="Minimize / Expand">–</button>
+          </div>
+          <div id="online-chat-body" class="online-chat-body">
+            <div id="online-chat-list" class="online-chat-list"></div>
+            <form id="online-chat-form" class="online-chat-form">
+              <input id="online-chat-input" type="text" maxlength="80" placeholder="Enter to chat..." autocomplete="off" />
+              <button type="submit" class="chat-send-btn">➤</button>
+            </form>
+          </div>
+        </div>
+
+        <div id="countdown-banner" class="countdown-banner hidden">3</div>
+
+        <!-- Online 10P Accident Overlay (race keeps running live underneath!) -->
+        <div id="online-crash-modal" class="online-crash-modal glass-panel hidden">
+          <span class="go-badge lose">ACCIDENT</span>
+          <h3>YOU CRASHED!</h3>
+          <p class="crash-loss-readout">
+            LOSS TIME: <b id="online-crash-loss">+0.0s</b>
+            <small id="online-crash-total"></small>
+          </p>
+          <p class="crash-sub">Race is still running — resume quickly or leave.</p>
+          <div class="modal-split">
+            <button id="btn-online-crash-leave" class="btn btn-ghost">LEAVE</button>
+            <button id="btn-online-crash-resume" class="btn btn-primary">RESUME</button>
+          </div>
+        </div>
+
+        <div class="hud-bottom">
+          <div class="key-hints">
+            <span><kbd>WASD</kbd></span>
+            <span><kbd>SPACE</kbd> Brake</span>
+            <span><kbd>SHIFT</kbd> NOS</span>
+            <span><kbd>Q</kbd> Slow-Mo</span>
+            <span><kbd>H</kbd> Horn</span>
+            <span><kbd>F</kbd> Flash</span>
+            <span><kbd>C</kbd> Cam</span>
+            <span><kbd>T</kbd> Sky</span>
+          </div>
+
+          <div class="speed-cluster glass-panel">
+            <div class="meter-row">
+              <div class="mini-meter">
+                <span class="m-label nos">NOS</span>
+                <div class="m-track"><div id="hud-nos-fill" class="m-fill nos"></div></div>
+              </div>
+              <div class="mini-meter">
+                <span class="m-label focus">FOCUS</span>
+                <div class="m-track"><div id="hud-focus-fill" class="m-fill focus"></div></div>
+              </div>
+            </div>
+            <div class="speed-readout">
+              <span id="hud-gear" class="gear-badge">1</span>
+              <span id="hud-speed" class="speed-num">000</span>
+              <span class="speed-unit">KM/H</span>
+            </div>
+            <div class="rpm-bar-track"><div id="hud-rpm-fill" class="rpm-bar-fill"></div></div>
+          </div>
+        </div>
+
+        <!-- Responsive Mobile Touch Controls -->
+        <div id="touch-controls" class="touch-controls">
+          <div class="touch-left">
+            <button id="t-left" class="touch-btn steer">◀</button>
+            <button id="t-right" class="touch-btn steer">▶</button>
+          </div>
+          <div class="touch-mid">
+            <button id="t-horn" class="touch-btn small">📯</button>
+            <button id="t-focus" class="touch-btn small">⏱</button>
+            <button id="t-drift" class="touch-btn small">🌀</button>
+          </div>
+          <div class="touch-right">
+            <button id="t-nitro" class="touch-btn small nos">NOS</button>
+            <button id="t-brake" class="touch-btn brake">BRK</button>
+            <button id="t-gas" class="touch-btn gas">GAS</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAUSE OVERLAY -->
+      <section id="pause-overlay" class="overlay center-modal hidden">
+        <div class="modal-card glass-panel">
+          <h2>PAUSED</h2>
+          <div class="modal-actions">
+            <button id="btn-resume" class="btn btn-primary full-width">RESUME</button>
+            <button id="btn-pause-restart" class="btn btn-secondary full-width">RESTART</button>
+            <button id="btn-pause-host-close" class="btn btn-danger full-width hidden">CLOSE GAME (ALL PLAYERS)</button>
+            <button id="btn-pause-menu" class="btn btn-ghost full-width">MAIN MENU</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- HOST CLOSED GAME NOTICE MODAL -->
+      <section id="host-closed-modal" class="overlay center-modal hidden">
+        <div class="modal-card glass-panel host-closed-card">
+          <span class="go-badge lose">GAME CLOSED</span>
+          <h2>HOST GAME OFF KORE DIYECHE</h2>
+          <p id="host-closed-text" class="host-closed-text">Host game off kore diyeche. Game close kora hoyeche.</p>
+          <div class="modal-actions">
+            <button id="btn-host-closed-ok" class="btn btn-primary full-width">OK</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- GLASS-EFFECT GAMEPLAY MANUAL MODAL -->
+      <section id="manual-overlay" class="overlay center-modal hidden">
+        <div class="manual-glass-card">
+          <div class="manual-header">
+            <div>
+              <span class="manual-kicker">RACING HORIZON • GUIDE</span>
+              <h2>GAMEPLAY MANUAL</h2>
+            </div>
+            <button id="btn-manual-close" class="icon-btn manual-close-btn" title="Close Manual">✕</button>
+          </div>
+
+          <div class="manual-grid">
+            <div class="manual-section">
+              <h3>🎮 CONTROLS</h3>
+              <ul class="manual-list">
+                <li><kbd>W / A / S / D</kbd> or <kbd>↑ ↓ ← →</kbd> — Drive &amp; Steer</li>
+                <li><kbd>SPACE</kbd> / <kbd>S</kbd> — Hard Brake</li>
+                <li><kbd>SHIFT</kbd> / <kbd>E</kbd> — Nitro Boost (NOS)</li>
+                <li><kbd>Q</kbd> — Slow-Mo Focus (Single-player)</li>
+                <li><kbd>H</kbd> — Horn (Traffic yield +50)</li>
+                <li><kbd>F</kbd> — High-Beam Flash (Traffic yield +50)</li>
+                <li><kbd>C</kbd> — Camera (Cockpit / Hood / Chase)</li>
+                <li><kbd>T</kbd> — Sky (Day / Sunset / Night Rain)</li>
+                <li><kbd>M</kbd> — Mute Audio &nbsp;|&nbsp; <kbd>P / ESC</kbd> — Pause</li>
+              </ul>
+            </div>
+
+            <div class="manual-section">
+              <h3>🏁 SCORING &amp; MODES</h3>
+              <ul class="manual-list">
+                <li><strong>Near Miss:</strong> Pass close at 80+ km/h for combo &amp; NOS refill</li>
+                <li><strong>Insane Cut:</strong> Super-close pass, oncoming lane, or 210+ km/h</li>
+                <li><strong>Wrong Way:</strong> Drive left lanes in Two-Way mode for <strong>2.5x</strong> bonus</li>
+                <li><strong>Endless / Time Attack / Free Cruise:</strong> Solo highway runs</li>
+                <li><strong>Play Online:</strong> 20 KM race (start with 2+ players or auto at 10/10)</li>
+              </ul>
+            </div>
+
+            <div class="manual-section">
+              <h3>👥 PLAY WITH FRIENDS (PC)</h3>
+              <ul class="manual-list">
+                <li><strong>Host:</strong> Click <em>CREATE ROOM</em> to generate a unique <strong>6-digit numeric code</strong></li>
+                <li><strong>Code Validity:</strong> Valid for <strong>5 minutes</strong> (click <em>NEW CODE</em> to refresh)</li>
+                <li><strong>Minimum Players:</strong> Start as soon as <strong>at least 1 friend</strong> joins</li>
+                <li><strong>Location Pin:</strong> Player names appear in a location-pin icon above cars (multiplayer only)</li>
+                <li><strong>Close Game:</strong> Host can close anytime; all friends get notified &amp; exit</li>
+              </ul>
+            </div>
+
+            <div class="manual-section">
+              <h3>🔧 GARAGE &amp; AD REWARDS</h3>
+              <ul class="manual-list">
+                <li>Unlock new cars with cash <strong>OR</strong> click <strong>▶ AD</strong> to watch a short rewarded ad</li>
+                <li>Upgrade <strong>Engine</strong>, <strong>Handling</strong>, <strong>Brakes</strong>, and <strong>Nitro</strong> (LV 1–5)</li>
+                <li>No cash? Click <strong>▶ AD</strong> next to any upgrade to level it up for free</li>
+                <li>Customize car paint to stand out in multiplayer races</li>
+              </ul>
+            </div>
+          </div>
+
+          <button id="btn-manual-ok" class="btn btn-primary full-width">GOT IT — LET'S RACE!</button>
+        </div>
+      </section>
+
+      <!-- REWARDED AD PREVIEW MODAL (Ready for Ad SDK hook) -->
+      <section id="ad-overlay" class="overlay center-modal hidden">
+        <div class="modal-card glass-panel ad-modal-card">
+          <span class="go-badge ad-badge">REWARDED AD</span>
+          <h2 id="ad-title">UNLOCK REWARD</h2>
+          <p id="ad-reward-label" class="ad-reward-label">Watch short ad to unlock item</p>
+          <div class="ad-screen-box">
+            <div class="ad-screen-icon">▶</div>
+            <div id="ad-countdown" class="ad-countdown">5s</div>
+            <small class="ad-note">Simulated Ad Slot (Ready for Ad SDK)</small>
+          </div>
+          <div class="ad-progress-track">
+            <div id="ad-progress-fill" class="ad-progress-fill"></div>
+          </div>
+          <div class="modal-split">
+            <button id="btn-ad-cancel" class="btn btn-ghost">CANCEL</button>
+            <button id="btn-ad-claim" class="btn btn-primary" disabled>WAIT 5s...</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- GAME OVER / RESULTS OVERLAY -->
+      <section id="gameover-overlay" class="overlay center-modal hidden">
+        <div class="modal-card glass-panel results-card">
+          <span id="go-badge" class="go-badge">HIGHWAY CRASH</span>
+          <h2 id="go-title">RUN OVER</h2>
+          <div id="go-newbest" class="new-best hidden">★ NEW PERSONAL BEST! ★</div>
+
+          <div id="online-scoreboard" class="online-scoreboard hidden">
+            <div class="sb-head">
+              <span>#</span>
+              <span>PLAYER</span>
+              <span>DIST / TIME</span>
+              <span>LOST</span>
+              <span>SCORE</span>
+            </div>
+            <div id="online-sb-rows" class="sb-rows"></div>
+          </div>
+
+          <div class="stats-grid" id="go-stats-grid">
+            <div class="stat-box"><span>SCORE</span><b id="go-score">0</b></div>
+            <div class="stat-box"><span>BEST</span><b id="go-best">0</b></div>
+            <div class="stat-box"><span>DISTANCE</span><b id="go-dist">0m</b></div>
+            <div class="stat-box"><span>NEAR MISS</span><b id="go-near">0</b></div>
+            <div class="stat-box"><span>MAX COMBO</span><b id="go-combo">x0</b></div>
+            <div class="stat-box cash"><span>EARNED</span><b id="go-cash">+$0</b></div>
+          </div>
+
+          <div class="modal-actions">
+            <button id="btn-online-again" class="btn btn-online full-width hidden">↻ PLAY ONLINE AGAIN</button>
+            <button id="btn-mp-rematch" class="btn btn-accent full-width hidden">↻ REMATCH</button>
+            <button id="btn-revive" class="btn btn-accent full-width">▶ SECOND CHANCE (REVIVE)</button>
+            <button id="btn-retry" class="btn btn-primary full-width">RACE AGAIN (R)</button>
+            <div class="modal-split">
+              <button id="btn-go-garage" class="btn btn-secondary">GARAGE</button>
+              <button id="btn-go-menu" class="btn btn-ghost">MENU</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
