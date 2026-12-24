@@ -108,6 +108,8 @@ export class GameEngine {
   private wiperPhase = 0;
   private cameraShake = 0;
   private nearMissPunch = 0;
+  private gaugeAccum = 1;
+  private mirrorFrameToggle = false;
 
   // Cockpit windshield-wiper bird easter egg (arrives every 2 min, stays 10s, flies away clear of road view)
   private hoodBirdPhase: 'waiting' | 'arriving' | 'perched' | 'departing' = 'waiting';
@@ -564,6 +566,7 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.playUiClick(760);
     this.save.camera = cam;
+    this.gaugeAccum = 1;
     this.updateCameraVisibility();
     this.persist();
     this.emitHud();
@@ -2664,21 +2667,25 @@ export class GameEngine {
       }
     }
 
-    // Update live dashboard CanvasTexture & cute hood-wiper bird visitor when in cockpit view
+    // Update live dashboard CanvasTexture (~15 Hz) & cute hood-wiper bird visitor when in cockpit view
     if (this.playerCar.cockpitGroup.visible) {
       this.updateHoodBird(rawDt);
-      this.playerCar.updateGauges({
-        speedKmh: this.speedMps * 3.6,
-        rpmRatio,
-        gear,
-        nitro: this.nitro,
-        focus: this.focus,
-        highBeam: this.highBeamOn || this.highBeamFlashTimer > 0,
-        isWrongWay: this.isWrongWay,
-        combo: this.combo,
-        accent,
-        night: this.save.theme === 'night',
-      });
+      this.gaugeAccum += rawDt;
+      if (this.gaugeAccum >= 0.066) {
+        this.gaugeAccum = 0;
+        this.playerCar.updateGauges({
+          speedKmh: this.speedMps * 3.6,
+          rpmRatio,
+          gear,
+          nitro: this.nitro,
+          focus: this.focus,
+          highBeam: this.highBeamOn || this.highBeamFlashTimer > 0,
+          isWrongWay: this.isWrongWay,
+          combo: this.combo,
+          accent,
+          night: this.save.theme === 'night',
+        });
+      }
     }
   }
 
@@ -2716,24 +2723,33 @@ export class GameEngine {
   }
 
   private renderFrame(): void {
-    // Render DUAL LIVE MIRRORS (Top-Center Rearview + Left Side-View!) only in cockpit view
+    // Render DUAL LIVE MIRRORS (Top-Center Rearview + Left Side-View!) only in cockpit view.
+    // Alternate 1 mirror per frame (30fps each) + skip shadowMap re-render + hide distant tree birds -> HUGE FPS boost!
     if (this.playerCar.cockpitGroup.visible) {
+      const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+      this.renderer.shadowMap.autoUpdate = false;
       this.playerCar.cockpitGroup.visible = false;
+      this.world.setBirdsVisible(false);
 
-      // Center Rearview Mirror looking straight back down the highway
-      this.mirrorCamera.position.set(this.playerX, 1.36, 0.25);
-      this.mirrorCamera.lookAt(this.playerX, 1.38, 60);
-      this.renderer.setRenderTarget(this.mirrorTarget);
-      this.renderer.render(this.scene, this.mirrorCamera);
-
-      // Left Side-View Mirror placed right at outer mirror housing, looking straight back down left lane!
-      this.sideMirrorCamera.position.set(this.playerX - 0.98, 1.0, -0.45);
-      this.sideMirrorCamera.lookAt(this.playerX - 1.35, 1.12, 62);
-      this.renderer.setRenderTarget(this.sideMirrorTarget);
-      this.renderer.render(this.scene, this.sideMirrorCamera);
+      this.mirrorFrameToggle = !this.mirrorFrameToggle;
+      if (this.mirrorFrameToggle) {
+        // Center Rearview Mirror looking straight back down the highway
+        this.mirrorCamera.position.set(this.playerX, 1.36, 0.25);
+        this.mirrorCamera.lookAt(this.playerX, 1.38, 60);
+        this.renderer.setRenderTarget(this.mirrorTarget);
+        this.renderer.render(this.scene, this.mirrorCamera);
+      } else {
+        // Left Side-View Mirror placed right at outer mirror housing, looking straight back down left lane!
+        this.sideMirrorCamera.position.set(this.playerX - 0.98, 1.0, -0.45);
+        this.sideMirrorCamera.lookAt(this.playerX - 1.35, 1.12, 62);
+        this.renderer.setRenderTarget(this.sideMirrorTarget);
+        this.renderer.render(this.scene, this.sideMirrorCamera);
+      }
 
       this.renderer.setRenderTarget(null);
+      this.world.setBirdsVisible(true);
       this.playerCar.cockpitGroup.visible = true;
+      this.renderer.shadowMap.autoUpdate = prevShadowAuto;
     }
 
     this.renderer.render(this.scene, this.camera);

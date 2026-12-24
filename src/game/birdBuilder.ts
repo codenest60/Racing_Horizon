@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface BirdPalette {
   name: string;
@@ -95,6 +96,124 @@ export interface BirdRig {
 }
 
 // Shared cached geometries so hundreds of birds on trees run at silky 60fps
+let sharedTreeMat: THREE.MeshStandardMaterial | null = null;
+const treeGeoCache = new Map<string, {
+  body: THREE.BufferGeometry;
+  head: THREE.BufferGeometry;
+  wingL: THREE.BufferGeometry;
+  wingR: THREE.BufferGeometry;
+}>();
+
+function colorizeGeo(src: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  const count = g.attributes.position.count;
+  const col = new THREE.Color(hex);
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = col.r;
+    colors[i * 3 + 1] = col.g;
+    colors[i * 3 + 2] = col.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  // Ensure consistent attribute set before merging (position, normal, color)
+  if (!g.attributes.normal) g.computeVertexNormals();
+  for (const key of Object.keys(g.attributes)) {
+    if (key !== 'position' && key !== 'normal' && key !== 'color') {
+      g.deleteAttribute(key);
+    }
+  }
+  return g;
+}
+
+function getTreeBirdAssets(palette: BirdPalette) {
+  if (!sharedTreeMat) {
+    sharedTreeMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.62,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    });
+  }
+  let cached = treeGeoCache.get(palette.name);
+  if (cached) return { mat: sharedTreeMat, geos: cached };
+
+  const g = getSharedBirdGeos();
+
+  // 1. Merged body + belly + 3-feather tail + legs (1 draw call!)
+  const torsoPart = colorizeGeo(g.torso, palette.body);
+  torsoPart.rotateX(-0.22);
+  torsoPart.translate(0, 0.24, 0);
+
+  const bellyPart = colorizeGeo(g.belly, palette.belly);
+  bellyPart.rotateX(-0.25);
+  bellyPart.translate(0, 0.2, 0.045);
+
+  const tailC = colorizeGeo(g.tailCenter, palette.tail);
+  tailC.rotateX(0.24);
+  tailC.translate(0, 0.175, -0.275);
+
+  const tailL = colorizeGeo(g.tailSide, palette.wingTip);
+  tailL.rotateY(0.22);
+  tailL.translate(0.025, -0.006, 0.02);
+  tailL.rotateX(0.24);
+  tailL.translate(0, 0.175, -0.275);
+
+  const tailR = colorizeGeo(g.tailSide, palette.wingTip);
+  tailR.rotateY(-0.22);
+  tailR.translate(-0.025, -0.006, 0.02);
+  tailR.rotateX(0.24);
+  tailR.translate(0, 0.175, -0.275);
+
+  const legL = colorizeGeo(g.leg, '#423027');
+  legL.rotateX(0.14);
+  legL.translate(0.062, 0.078, 0.01);
+
+  const legR = colorizeGeo(g.leg, '#423027');
+  legR.rotateX(0.14);
+  legR.translate(-0.062, 0.078, 0.01);
+
+  const body = mergeGeometries([torsoPart, bellyPart, tailC, tailL, tailR, legL, legR], false);
+
+  // 2. Merged head + cheek + beak + crest + 2 eyes (1 draw call on articulated headPivot!)
+  const headPart = colorizeGeo(g.head, palette.head);
+  const cheekPart = colorizeGeo(g.cheek, palette.belly);
+  cheekPart.translate(0, -0.025, 0.032);
+  const beakPart = colorizeGeo(g.beak, palette.beak);
+  beakPart.translate(0, -0.008, 0.175);
+  const crestPart = colorizeGeo(g.crest, palette.crest ?? palette.head);
+  crestPart.translate(0, 0.115, -0.035);
+  const eyeL = colorizeGeo(g.eye, '#090d14');
+  eyeL.translate(0.082, 0.028, 0.078);
+  const eyeR = colorizeGeo(g.eye, '#090d14');
+  eyeR.translate(-0.082, 0.028, 0.078);
+
+  const head = mergeGeometries([headPart, cheekPart, beakPart, crestPart, eyeL, eyeR], false);
+
+  // 3. Merged curved wing + tip cap (1 draw call per wing!)
+  const wingL = mergeGeometries(
+    [colorizeGeo(g.wingL, palette.wing), colorizeGeo(g.wingTipL, palette.wingTip)],
+    false
+  );
+  const wingR = wingL ? wingL.clone() : null;
+  if (wingR) {
+    wingR.scale(-1, 1, 1);
+    const pos = wingR.attributes.position;
+    for (let i = 0; i < pos.count; i += 3) {
+      const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
+      pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2));
+      pos.setXYZ(i + 2, x1, y1, z1);
+    }
+    wingR.computeVertexNormals();
+  }
+
+  if (!body || !head || !wingL || !wingR) {
+    throw new Error('Failed to merge bird geometries');
+  }
+  cached = { body, head, wingL, wingR };
+  treeGeoCache.set(palette.name, cached);
+  return { mat: sharedTreeMat, geos: cached };
+}
+
 let sharedGeos: {
   torso: THREE.BufferGeometry;
   belly: THREE.BufferGeometry;
@@ -312,11 +431,91 @@ function getSharedBirdGeos() {
   return sharedGeos;
 }
 
-export function createColorfulBird(scale = 1, palette: BirdPalette = BIRD_PALETTES[0]): BirdRig {
-  const g = getSharedBirdGeos();
+export function createColorfulBird(
+  scale = 1,
+  palette: BirdPalette = BIRD_PALETTES[0],
+  detail: 'hero' | 'tree' = 'hero'
+): BirdRig {
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
   group.add(bodyGroup);
+
+  const makeFoldedQuat = (side: 1 | -1) => {
+    const x = new THREE.Vector3(side * 0.06, -0.14, -0.99).normalize();
+    const yTmp = new THREE.Vector3(side * 0.94, 0.34, 0.0).normalize();
+    const z = new THREE.Vector3().crossVectors(x, yTmp).normalize();
+    const y = new THREE.Vector3().crossVectors(z, x).normalize();
+    const mat = side === 1
+      ? new THREE.Matrix4().makeBasis(x, y, z)
+      : new THREE.Matrix4().makeBasis(x.clone().negate(), y, z.clone().negate());
+    return new THREE.Quaternion().setFromRotationMatrix(mat);
+  };
+  const foldedQuatL = makeFoldedQuat(1);
+  const foldedQuatR = makeFoldedQuat(-1);
+
+  // Lightweight ultra-fast 4-draw-call merged vertex-colored rig for distant tree birds
+  if (detail === 'tree') {
+    const { mat, geos } = getTreeBirdAssets(palette);
+    bodyGroup.add(new THREE.Mesh(geos.body, mat));
+
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.37, 0.21);
+    headPivot.add(new THREE.Mesh(geos.head, mat));
+    bodyGroup.add(headPivot);
+
+    // Dummy lightweight tail/legs pivots kept for API compatibility
+    const tailPivot = new THREE.Group();
+    const legsGroup = new THREE.Group();
+
+    const wingL = new THREE.Group();
+    wingL.rotation.order = 'YXZ';
+    wingL.position.set(0.115, 0.275, 0.055);
+    wingL.add(new THREE.Mesh(geos.wingL, mat));
+    bodyGroup.add(wingL);
+
+    const wingR = new THREE.Group();
+    wingR.rotation.order = 'YXZ';
+    wingR.position.set(-0.115, 0.275, 0.055);
+    wingR.add(new THREE.Mesh(geos.wingR, mat));
+    bodyGroup.add(wingR);
+
+    const setWingState: BirdRig['setWingState'] = (mode, phase, amp = 0.78) => {
+      if (mode === 'flying') {
+        const flap = Math.sin(phase) * amp + 0.14;
+        wingL.position.set(0.115, 0.275, 0.055);
+        wingR.position.set(-0.115, 0.275, 0.055);
+        wingL.scale.set(1, 1, 1);
+        wingR.scale.set(1, 1, 1);
+        wingL.rotation.set(0.08, -0.1, flap);
+        wingR.rotation.set(0.08, 0.1, -flap);
+        bodyGroup.rotation.x = 0.28 + Math.sin(phase) * 0.05;
+      } else {
+        wingL.position.set(0.142, 0.268, 0.045);
+        wingR.position.set(-0.142, 0.268, 0.045);
+        wingL.scale.set(0.72, 0.9, 0.84);
+        wingR.scale.set(0.72, 0.9, 0.84);
+        wingL.quaternion.copy(foldedQuatL);
+        wingR.quaternion.copy(foldedQuatR);
+        bodyGroup.rotation.x = 0;
+      }
+    };
+
+    setWingState('perched', 0);
+    group.scale.setScalar(scale);
+    return {
+      group,
+      bodyGroup,
+      headPivot,
+      tailPivot,
+      wingL,
+      wingR,
+      legsGroup,
+      setPalette: () => {},
+      setWingState,
+    };
+  }
+
+  const g = getSharedBirdGeos();
 
   const bodyMat = new THREE.MeshStandardMaterial({ color: palette.body, roughness: 0.62, metalness: 0.06 });
   const bellyMat = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.68, metalness: 0.02 });
@@ -436,22 +635,6 @@ export function createColorfulBird(scale = 1, palette: BirdPalette = BIRD_PALETT
     beakMat.color.set(p.beak);
     crestMat.color.set(p.crest ?? p.head);
   };
-
-  // Exact precomputed orthonormal basis for sleek folded songbird wings hugging the flanks backward toward tail
-  // (after leading edge +Z forward flip: xAxis = wingtip back-down, yAxis = top outward-up, zAxis = leading up-forward!)
-  const makeFoldedQuat = (side: 1 | -1) => {
-    const x = new THREE.Vector3(side * 0.06, -0.14, -0.99).normalize();
-    const yTmp = new THREE.Vector3(side * 0.94, 0.34, 0.0).normalize();
-    const z = new THREE.Vector3().crossVectors(x, yTmp).normalize();
-    const y = new THREE.Vector3().crossVectors(z, x).normalize();
-    // Flip sign on wingR so unmirrored pivot basis still yields leading edge UP & top OUTWARD
-    const mat = side === 1
-      ? new THREE.Matrix4().makeBasis(x, y, z)
-      : new THREE.Matrix4().makeBasis(x.clone().negate(), y, z.clone().negate());
-    return new THREE.Quaternion().setFromRotationMatrix(mat);
-  };
-  const foldedQuatL = makeFoldedQuat(1);
-  const foldedQuatR = makeFoldedQuat(-1);
 
   const setWingState: BirdRig['setWingState'] = (mode, phase, amp = 0.78) => {
     if (mode === 'flying') {

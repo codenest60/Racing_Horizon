@@ -41,6 +41,8 @@ interface WorldSegment {
   group: THREE.Group;
   valleyGroup: THREE.Group;
   jungleGroup: THREE.Group;
+  valleyBirdsGroup: THREE.Group;
+  jungleBirdsGroup: THREE.Group;
   valleySign?: THREE.Mesh;
   jungleSign?: THREE.Mesh;
   turbineRotors: { rotor: THREE.Group; speed: number }[];
@@ -85,6 +87,28 @@ export class WorldSystem {
   private readonly jungleFogColor = new THREE.Color('#b6dec1');
   private readonly baseGrassTint = new THREE.Color('#ffffff');
   private readonly jungleGrassTint = new THREE.Color('#c4e8a4');
+  private readonly pineTrunkGeo = new THREE.CylinderGeometry(0.16, 0.32, 2.4, 8);
+  private readonly pineTrunkMat = new THREE.MeshStandardMaterial({ color: '#4e3524', roughness: 0.92 });
+  private readonly pineTierGeos: THREE.BufferGeometry[] = [];
+  private readonly pineTierMats: THREE.MeshStandardMaterial[] = [];
+  private readonly acaciaBarkMat = new THREE.MeshStandardMaterial({ color: '#5c3d26', roughness: 0.94 });
+  private readonly acaciaLeafMats = [
+    new THREE.MeshStandardMaterial({ color: '#1e5b27', roughness: 0.88 }),
+    new THREE.MeshStandardMaterial({ color: '#2f7a2d', roughness: 0.86 }),
+    new THREE.MeshStandardMaterial({ color: '#458e34', roughness: 0.84 }),
+  ];
+  private readonly palmTrunkMat = new THREE.MeshStandardMaterial({ color: '#7c5636', roughness: 0.92 });
+  private readonly palmFrondMat = new THREE.MeshStandardMaterial({ color: '#2d8a34', roughness: 0.78, side: THREE.DoubleSide });
+  private readonly palmCoconutMat = new THREE.MeshStandardMaterial({ color: '#5c3818', roughness: 0.85 });
+  private readonly bushMats = [
+    new THREE.MeshStandardMaterial({ color: '#1c5425', roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: '#2a722c', roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: '#3d8b35', roughness: 0.9 }),
+  ];
+  private readonly bushFernMat = new THREE.MeshStandardMaterial({ color: '#3b8c32', roughness: 0.82, side: THREE.DoubleSide });
+  private readonly turbineWhiteMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45, metalness: 0.15 });
+  private readonly turbineHubMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.4, metalness: 0.25 });
+  private birdsVisibleInMirror = true;
 
   constructor(private readonly scene: THREE.Scene, private readonly textures: TextureBundle) {
     this.scene.add(this.group);
@@ -166,6 +190,29 @@ export class WorldSystem {
     this.jungleSignTex = this.buildJungleSignTexture();
     this.valleySignTex = this.buildValleySignTexture();
     this.giraffeCoatTex = this.buildGiraffeCoatTexture();
+
+    // Precompute shared unit-scale scalloped pine tree tiers once (cuts ~250 redundant geometries/materials!)
+    const pineGreens = ['#1f4d26', '#285e2b', '#2f6e30', '#387b35'];
+    for (let tier = 0; tier < 4; tier++) {
+      const rTier = 2.35 - tier * 0.44;
+      const coneGeo = new THREE.ConeGeometry(rTier, 2.65 - tier * 0.2, 12, 3);
+      const pos = coneGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const r = Math.hypot(x, z);
+        if (r > 0.05) {
+          const ang = Math.atan2(z, x);
+          const wave = 1 + 0.14 * Math.sin(ang * 7 + tier * 1.4);
+          const droop = -0.22 * (r / rTier);
+          pos.setXYZ(i, x * wave, y + droop, z * wave);
+        }
+      }
+      coneGeo.computeVertexNormals();
+      this.pineTierGeos.push(coneGeo);
+      this.pineTierMats.push(new THREE.MeshStandardMaterial({ color: pineGreens[tier], roughness: 0.88 }));
+    }
 
     // Endless scenic highway segments
     for (let i = 0; i < SEGMENT_COUNT; i++) {
@@ -466,10 +513,10 @@ export class WorldSystem {
 
   private createAcaciaTree(scale: number): THREE.Group {
     const g = new THREE.Group();
-    const barkMat = new THREE.MeshStandardMaterial({ color: '#5c3d26', roughness: 0.94 });
-    const leafDark = new THREE.MeshStandardMaterial({ color: '#1e5b27', roughness: 0.88 });
-    const leafMid = new THREE.MeshStandardMaterial({ color: '#2f7a2d', roughness: 0.86 });
-    const leafLight = new THREE.MeshStandardMaterial({ color: '#458e34', roughness: 0.84 });
+    const barkMat = this.acaciaBarkMat;
+    const leafDark = this.acaciaLeafMats[0];
+    const leafMid = this.acaciaLeafMats[1];
+    const leafLight = this.acaciaLeafMats[2];
 
     // Root-flared tapered organic trunk (pure swept curve math)
     const trunkCurve = new THREE.CatmullRomCurve3([
@@ -516,9 +563,9 @@ export class WorldSystem {
 
   private createPalmTree(scale: number): THREE.Group {
     const g = new THREE.Group();
-    const trunkMat = new THREE.MeshStandardMaterial({ color: '#7c5636', roughness: 0.92 });
-    const frondMat = new THREE.MeshStandardMaterial({ color: '#2d8a34', roughness: 0.78, side: THREE.DoubleSide });
-    const coconutMat = new THREE.MeshStandardMaterial({ color: '#5c3818', roughness: 0.85 });
+    const trunkMat = this.palmTrunkMat;
+    const frondMat = this.palmFrondMat;
+    const coconutMat = this.palmCoconutMat;
 
     // Natural graceful leaning catenary palm trunk with subtle bark rings via radius modulation
     const lean = (Math.random() > 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.9) * scale;
@@ -562,22 +609,21 @@ export class WorldSystem {
 
   private createJungleBush(scale: number): THREE.Group {
     const g = new THREE.Group();
-    const colors = ['#1c5425', '#2a722c', '#3d8b35'];
     for (let i = 0; i < 4; i++) {
       const geo = this.displaceOrganicGeometry(
-        new THREE.IcosahedronGeometry((0.88 + (i % 2) * 0.24) * scale, 2),
+        new THREE.IcosahedronGeometry((0.88 + (i % 2) * 0.24) * scale, 1),
         0.22,
         1.8,
         i * 1.7 + 0.3
       );
-      const puff = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.9 }));
+      const puff = new THREE.Mesh(geo, this.bushMats[i % this.bushMats.length]);
       puff.scale.set(1.22, 0.72, 1.12);
       puff.position.set((i - 1.5) * 0.7 * scale, 0.48 * scale, ((i % 2) - 0.5) * 0.55 * scale);
       g.add(puff);
     }
     // Arching fern blades around shrub base
     const fernGeo = this.createArchingPalmFrondGeometry(1.75 * scale, 0.24 * scale, 0.78 * scale);
-    const fernMat = new THREE.MeshStandardMaterial({ color: '#3b8c32', roughness: 0.82, side: THREE.DoubleSide });
+    const fernMat = this.bushFernMat;
     for (let f = 0; f < 5; f++) {
       const fp = new THREE.Group();
       fp.rotation.y = (f * Math.PI * 2) / 5;
@@ -936,42 +982,23 @@ export class WorldSystem {
 
   private createPineTree(scale: number): THREE.Group {
     const g = new THREE.Group();
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16 * scale, 0.32 * scale, 2.4 * scale, 10),
-      new THREE.MeshStandardMaterial({ color: '#4e3524', roughness: 0.92 })
-    );
-    trunk.position.y = 1.2 * scale;
+    const trunk = new THREE.Mesh(this.pineTrunkGeo, this.pineTrunkMat);
+    trunk.position.y = 1.2;
     g.add(trunk);
 
-    // Scalloped organic pine bough skirts (harmonic wave modulation — zero flat plain cones!)
-    const greens = ['#1f4d26', '#285e2b', '#2f6e30', '#387b35'];
     for (let tier = 0; tier < 4; tier++) {
-      const coneGeo = new THREE.ConeGeometry((2.35 - tier * 0.44) * scale, (2.65 - tier * 0.2) * scale, 16, 4);
-      const pos = coneGeo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const z = pos.getZ(i);
-        const r = Math.hypot(x, z);
-        if (r > 0.05) {
-          const ang = Math.atan2(z, x);
-          const wave = 1 + 0.14 * Math.sin(ang * 7 + tier * 1.4);
-          const droop = -0.22 * (r / ((2.35 - tier * 0.44) * scale)) * scale;
-          pos.setXYZ(i, x * wave, y + droop, z * wave);
-        }
-      }
-      coneGeo.computeVertexNormals();
-      const cone = new THREE.Mesh(coneGeo, new THREE.MeshStandardMaterial({ color: greens[tier], roughness: 0.88 }));
-      cone.position.y = (2.65 + tier * 1.42) * scale;
+      const cone = new THREE.Mesh(this.pineTierGeos[tier], this.pineTierMats[tier]);
+      cone.position.y = 2.65 + tier * 1.42;
       g.add(cone);
     }
+    g.scale.setScalar(scale);
     return g;
   }
 
   private createWindTurbine(height: number): { group: THREE.Group; rotor: THREE.Group } {
     const g = new THREE.Group();
-    const whiteMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45, metalness: 0.15 });
-    const hubMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.4, metalness: 0.25 });
+    const whiteMat = this.turbineWhiteMat;
+    const hubMat = this.turbineHubMat;
 
     // Tall tapered tower
     const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.92, height, 10), whiteMat);
@@ -1059,16 +1086,16 @@ export class WorldSystem {
     kind: 'pine' | 'acacia' | 'palm',
     scale: number
   ): void {
-    // Most trees (~84%) get colorful birds, but NOT every single tree
-    if (Math.random() > 0.84) return;
+    // Most trees (~78%) get colorful birds, balanced 1-2 per tree for silky 60fps
+    if (Math.random() > 0.78) return;
 
-    const birdCount = Math.random() < 0.35 ? 1 : Math.random() < 0.8 ? 2 : 3;
+    const birdCount = Math.random() < 0.55 ? 1 : 2;
     for (let i = 0; i < birdCount; i++) {
       const palette = BIRD_PALETTES[Math.floor(Math.random() * BIRD_PALETTES.length)];
       // Maximum birds stay perched on trees (~85%); only a few (~15%) fly/circle around!
       const isCircling = Math.random() < 0.15;
       const bScale = (isCircling ? 0.66 : 0.58) + Math.random() * 0.22;
-      const rig = createColorfulBird(bScale, palette);
+      const rig = createColorfulBird(bScale, palette, 'tree');
 
       const ang = Math.random() * Math.PI * 2;
       const radialX = Math.cos(ang);
@@ -1143,6 +1170,10 @@ export class WorldSystem {
     const segGroup = new THREE.Group();
     const valleyGroup = new THREE.Group();
     const jungleGroup = new THREE.Group();
+    const valleyBirdsGroup = new THREE.Group();
+    const jungleBirdsGroup = new THREE.Group();
+    valleyGroup.add(valleyBirdsGroup);
+    jungleGroup.add(jungleBirdsGroup);
     jungleGroup.visible = false;
     segGroup.add(valleyGroup);
     segGroup.add(jungleGroup);
@@ -1252,7 +1283,7 @@ export class WorldSystem {
           (Math.random() - 0.5) * (SEGMENT_LENGTH - 8)
         );
         valleyGroup.add(pine);
-        this.addBirdsToTree(valleyGroup, valleyBirds, pine.position, 'pine', pScale);
+        this.addBirdsToTree(valleyBirdsGroup, valleyBirds, pine.position, 'pine', pScale);
       }
 
       // Occasional boulders near verge (Valley)
@@ -1296,7 +1327,7 @@ export class WorldSystem {
         );
         acacia.rotation.y = Math.random() * Math.PI * 2;
         jungleGroup.add(acacia);
-        this.addBirdsToTree(jungleGroup, jungleBirds, acacia.position, 'acacia', aScale);
+        this.addBirdsToTree(jungleBirdsGroup, jungleBirds, acacia.position, 'acacia', aScale);
       }
       for (let p = 0; p < 3; p++) {
         const pmScale = 0.85 + Math.random() * 0.4;
@@ -1307,7 +1338,7 @@ export class WorldSystem {
           (Math.random() - 0.5) * (SEGMENT_LENGTH - 10)
         );
         jungleGroup.add(palm);
-        this.addBirdsToTree(jungleGroup, jungleBirds, palm.position, 'palm', pmScale);
+        this.addBirdsToTree(jungleBirdsGroup, jungleBirds, palm.position, 'palm', pmScale);
       }
       for (let b = 0; b < 4; b++) {
         const bush = this.createJungleBush(0.85 + Math.random() * 0.6);
@@ -1383,6 +1414,8 @@ export class WorldSystem {
       group: segGroup,
       valleyGroup,
       jungleGroup,
+      valleyBirdsGroup,
+      jungleBirdsGroup,
       valleySign,
       jungleSign,
       turbineRotors,
@@ -1508,6 +1541,15 @@ export class WorldSystem {
         (glow.material as THREE.SpriteMaterial).color.set(isNight ? '#38bdf8' : '#fde68a');
         (glow.material as THREE.SpriteMaterial).opacity = isNight ? 0.72 : 0.36;
       }
+    }
+  }
+
+  public setBirdsVisible(visible: boolean): void {
+    if (this.birdsVisibleInMirror === visible) return;
+    this.birdsVisibleInMirror = visible;
+    for (const seg of this.segments) {
+      seg.valleyBirdsGroup.visible = visible;
+      seg.jungleBirdsGroup.visible = visible;
     }
   }
 
@@ -1645,15 +1687,18 @@ export class WorldSystem {
         gm.color.lerpColors(this.baseGrassTint, this.jungleGrassTint, jungleBlend);
       }
 
-      // Smoothly spin valley wind turbines & animate valley tree birds
+      // Smoothly spin valley wind turbines & animate visible nearby valley tree birds
+      const nearCamera = seg.zStart > -230 && seg.zStart < 28;
       if (seg.valleyGroup.visible) {
         for (const t of seg.turbineRotors) {
           t.rotor.rotation.z -= t.speed * dt;
         }
-        this.updateBirds(seg.valleyBirds, dt);
+        if (nearCamera) {
+          this.updateBirds(seg.valleyBirds, dt);
+        }
       }
 
-      // Animate jungle wildlife & colorful jungle tree birds
+      // Animate jungle wildlife & visible nearby colorful jungle tree birds
       if (seg.jungleGroup.visible) {
         for (const a of seg.animals) {
           const w = this.animTime * (a.kind === 'hippo' ? 1.5 : 1.15) + a.phase;
@@ -1666,7 +1711,9 @@ export class WorldSystem {
             a.part.rotation.x = Math.sin(w * 1.2) * 0.22;
           }
         }
-        this.updateBirds(seg.jungleBirds, dt);
+        if (nearCamera) {
+          this.updateBirds(seg.jungleBirds, dt);
+        }
       }
     }
 
