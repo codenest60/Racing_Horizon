@@ -1,5 +1,9 @@
 import './style.css';
+import { inject } from '@vercel/analytics';
 import { GameEngine } from './game/gameEngine';
+
+// Initialize Vercel Web Analytics (tracks visitors & page views on production)
+inject();
 import { drawMultiplayerMinimap, drawOnlineMinimap } from './game/minimap';
 import {
   CARS,
