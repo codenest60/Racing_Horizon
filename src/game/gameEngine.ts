@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SoundEngine } from './audio';
+import { BIRD_PALETTES } from './birdBuilder';
 import { buildPlayerCar, type PlayerCarRig } from './carBuilder';
 import { drawLocationPinTag, TAG_CANVAS_H, TAG_CANVAS_W } from './carTag';
 import { HOST_CLOSED_DEFAULT_MSG, MultiplayerClient, type MpMessage } from './multiplayer';
@@ -108,6 +109,18 @@ export class GameEngine {
   private cameraShake = 0;
   private nearMissPunch = 0;
 
+  // Cockpit windshield-wiper bird easter egg (arrives every 2 min, stays 10s, flies away clear of road view)
+  private hoodBirdPhase: 'waiting' | 'arriving' | 'perched' | 'departing' = 'waiting';
+  private hoodBirdTimer = 120;
+  private hoodBirdAnimTime = 0;
+  private hoodBirdSide: -1 | 1 = -1;
+  private hoodBirdPaletteIdx = -1;
+  private hoodBirdFlutterTimer = 3.1;
+  private hoodBirdHopTimer = 2.6;
+  private readonly hoodBirdPerchVec = new THREE.Vector3();
+  private readonly hoodBirdPosVec = new THREE.Vector3();
+  private readonly hoodBirdNextVec = new THREE.Vector3();
+
   // Scoring & Run stats
   private score = 0;
   private cashEarned = 0;
@@ -127,6 +140,7 @@ export class GameEngine {
   private reviveUsed = false;
   private isNewBest = false;
   private elapsedRun = 0;
+  private lastBiome: 'valley' | 'jungle' = 'valley';
 
   // Particle pool
   private readonly particles: Particle[] = [];
@@ -141,8 +155,8 @@ export class GameEngine {
   private mpTransport: 'webrtc' | 'local' | 'none' = 'none';
   private mpConfig: MpMatchConfig = {
     mode: 'distance',
-    durationSec: 90,
-    targetDistanceM: 2000,
+    durationSec: 300,
+    targetDistanceM: 5000,
     theme: 'day',
     trafficMode: 'twoway',
     seed: 12345,
@@ -984,7 +998,19 @@ export class GameEngine {
     return code;
   }
 
+  public getHostedRoomCode(): string {
+    return this.mpClient.role === 'host' ? this.mpClient.roomCode : '';
+  }
+
   public joinMpRoom(code: string): void {
+    const clean = code.replace(/\D/g, '').slice(0, 6);
+    if (this.mpClient.role === 'host' && this.mpClient.roomCode && clean === this.mpClient.roomCode) {
+      this.audio.unlock();
+      this.audio.playUiClick(240);
+      this.mpStatusMessage = `You cannot join your own hosted code (${this.mpClient.roomCode}). Share it with friends!`;
+      this.emitHud();
+      return;
+    }
     this.audio.unlock();
     this.audio.playUiClick(700);
     this.mpActive = true;
@@ -994,7 +1020,7 @@ export class GameEngine {
     this.mpOpponentConnected = false;
     this.mpRematchRequested = false;
     this.mpOppRematchRequested = false;
-    this.mpClient.joinRoom(code, {
+    this.mpClient.joinRoom(clean, {
       name: this.getPlayerName(),
       carId: this.save.selectedCarId,
       paintHex: this.getCurrentPaint(),
@@ -1551,7 +1577,10 @@ export class GameEngine {
     this.bumpCooldown = 0;
     this.cameraShake = 0;
     this.nearMissPunch = 0;
+    this.resetHoodBird();
     this.lastTime = performance.now();
+    this.lastBiome = 'valley';
+    this.world.resetBiome();
     this.clearParticles();
     this.traffic.clear();
   }
@@ -2122,16 +2151,24 @@ export class GameEngine {
     }
 
     // Update World, Traffic, Opponent & Particles
-    this.world.update(dt, this.speedMps, showFinishOrCheckpoint, gateZ);
-    this.traffic.update(dt, this.speedMps, this.save.trafficMode, difficulty);
+    const activeBiome = this.world.update(dt, this.speedMps, showFinishOrCheckpoint, gateZ, this.distanceM);
+    if (activeBiome !== this.lastBiome) {
+      this.lastBiome = activeBiome;
+      if (activeBiome === 'jungle') {
+        this.emitCallout('EMERALD SAFARI!', 'GIRAFFES • HIPPOS • ELEPHANTS', 'yield');
+      } else {
+        this.emitCallout('BREEZEWAY RIDGE', 'BACK TO THE WINDMILLS', 'checkpoint');
+      }
+    }
+    this.traffic.update(dt, this.speedMps, this.save.trafficMode, difficulty, this.distanceM);
     this.updateOpponentCarVisual(rawDt);
     this.updateOnlineRivalCarsVisual(rawDt);
     this.updateParticles(dt, this.speedMps);
 
-    // Broadcast player state at ~20 Hz during multiplayer
+    // Broadcast player state at ~10 Hz during multiplayer (smooth with interpolation + gentle on cloud quota)
     if (this.mpActive) {
       this.mpSendAccum += rawDt;
-      if (this.mpSendAccum >= 0.05) {
+      if (this.mpSendAccum >= 0.1) {
         this.mpSendAccum = 0;
         this.sendMpState(brakeInput);
       }
@@ -2180,6 +2217,7 @@ export class GameEngine {
     const pHalfL = carSpec.length * 0.45;
 
     for (const t of this.traffic.cars) {
+      if (t.flying) continue;
       const tHalfW = t.width * 0.46;
       const tHalfL = t.length * 0.46;
 
@@ -2188,6 +2226,30 @@ export class GameEngine {
 
       // Actual collision
       if (dx < pHalfW + tHalfW && dz < pHalfL + tHalfL) {
+        // Funny Easter Egg: hitting a Rickshaw above 100 km/h launches it spinning into the sky until it vanishes!
+        if (t.kind === 'rickshaw' && speedKmh > 100) {
+          const pushDir = Math.sign(t.x - this.playerX) || (Math.random() > 0.5 ? 1 : -1);
+          this.traffic.launchRickshaw(t, pushDir, this.speedMps);
+          this.speedMps = Math.max(18, this.speedMps * 0.88);
+          this.cameraShake = Math.max(this.cameraShake, 0.45);
+          this.addScore(300);
+          this.cashEarned += 50;
+          this.audio.playCrash();
+          for (let i = 0; i < 20; i++) {
+            this.spawnParticle(
+              'spark',
+              t.x,
+              0.9,
+              t.z,
+              (Math.random() - 0.5) * 16,
+              3 + Math.random() * 8,
+              (Math.random() - 0.5) * 12
+            );
+          }
+          this.emitCallout('FLYING RICKSHAW! 🚀', '+300  +$50', 'insane');
+          continue;
+        }
+
         if ((!this.mpActive && !this.onlineActive && this.save.gameMode === 'cruise') || speedKmh <= 150) {
           // Safe forgiving bump in Free Cruise mode or at/below 150 km/h — never game over!
           const push = Math.sign(this.playerX - t.x) || (this.playerX > 0 ? -1 : 1);
@@ -2303,6 +2365,223 @@ export class GameEngine {
     return { rpmRatio, gear };
   }
 
+  private resetHoodBird(): void {
+    this.hoodBirdPhase = 'waiting';
+    this.hoodBirdTimer = 120; // 2 minutes between visits
+    this.hoodBirdAnimTime = 0;
+    this.hoodBirdFlutterTimer = 3.1;
+    this.hoodBirdHopTimer = 2.6;
+    if (this.playerCar?.hoodBird) {
+      this.playerCar.hoodBird.group.visible = false;
+    }
+  }
+
+  private getHoodBirdPerch(target: THREE.Vector3): THREE.Vector3 {
+    // Sit neatly right on top of the left windshield wiper blade over the red hood edge
+    const wiper = this.playerCar.wipers[0];
+    if (!wiper) {
+      return target.set(-0.22, 0.905, -0.94);
+    }
+    target.set(0.28, 0.011, 0);
+    target.applyEuler(wiper.rotation);
+    target.add(wiper.position);
+    return target;
+  }
+
+  private evalQuadBezier(
+    out: THREE.Vector3,
+    t: number,
+    p0x: number,
+    p0y: number,
+    p0z: number,
+    p1x: number,
+    p1y: number,
+    p1z: number,
+    p2x: number,
+    p2y: number,
+    p2z: number
+  ): THREE.Vector3 {
+    const it = 1 - t;
+    out.set(
+      it * it * p0x + 2 * it * t * p1x + t * t * p2x,
+      it * it * p0y + 2 * it * t * p1y + t * t * p2y,
+      it * it * p0z + 2 * it * t * p1z + t * t * p2z
+    );
+    return out;
+  }
+
+  private updateHoodBird(rawDt: number): void {
+    const bird = this.playerCar.hoodBird;
+    if (!bird) return;
+
+    // Only advance the 2-minute visit timer during active cockpit driving
+    if (this.phase === 'playing' && this.save.camera === 'cockpit') {
+      this.hoodBirdAnimTime += rawDt;
+      this.hoodBirdTimer -= rawDt;
+    } else if (this.hoodBirdPhase === 'waiting') {
+      bird.group.visible = false;
+      return;
+    }
+
+    const perch = this.getHoodBirdPerch(this.hoodBirdPerchVec);
+    const side = this.hoodBirdSide;
+
+    if (this.hoodBirdPhase === 'waiting') {
+      bird.group.visible = false;
+      if (this.hoodBirdTimer <= 0) {
+        // Pick a fresh random colorful bird species (avoid repeating same color back-to-back)
+        let nextIdx = Math.floor(Math.random() * BIRD_PALETTES.length);
+        if (nextIdx === this.hoodBirdPaletteIdx) {
+          nextIdx = (nextIdx + 1) % BIRD_PALETTES.length;
+        }
+        this.hoodBirdPaletteIdx = nextIdx;
+        bird.setPalette(BIRD_PALETTES[nextIdx]);
+        this.hoodBirdSide = Math.random() > 0.5 ? 1 : -1;
+        this.hoodBirdPhase = 'arriving';
+        this.hoodBirdTimer = 1.35;
+        this.hoodBirdFlutterTimer = 2.8 + Math.random() * 2.4;
+        this.hoodBirdHopTimer = 2.2 + Math.random() * 2.5;
+        bird.group.visible = true;
+      }
+      return;
+    }
+
+    // If Night Rain wipers sweep actively while bird visits, keep it gracefully departing instead of getting hit
+    if (this.hoodBirdPhase === 'perched' && this.save.theme === 'night' && this.save.wipersAuto) {
+      this.hoodBirdPhase = 'departing';
+      this.hoodBirdTimer = 1.2;
+    }
+
+    bird.group.visible = true;
+    const tAnim = this.hoodBirdAnimTime;
+
+    if (this.hoodBirdPhase === 'arriving') {
+      const dur = 1.35;
+      const p = THREE.MathUtils.clamp(1 - this.hoodBirdTimer / dur, 0, 1);
+      const eased = 1 - Math.pow(1 - p, 2); // Smooth gentle landing deceleration
+
+      const startX = perch.x + side * 0.56;
+      const startY = perch.y + 0.16;
+      const startZ = perch.z - 0.14;
+      const ctrlX = perch.x + side * 0.24;
+      const ctrlY = perch.y + 0.11;
+      const ctrlZ = perch.z - 0.04;
+
+      this.evalQuadBezier(this.hoodBirdPosVec, eased, startX, startY, startZ, ctrlX, ctrlY, ctrlZ, perch.x, perch.y, perch.z);
+      this.evalQuadBezier(
+        this.hoodBirdNextVec,
+        Math.min(1, eased + 0.04),
+        startX,
+        startY,
+        startZ,
+        ctrlX,
+        ctrlY,
+        ctrlZ,
+        perch.x,
+        perch.y,
+        perch.z
+      );
+
+      bird.group.position.copy(this.hoodBirdPosVec);
+      const dx = this.hoodBirdNextVec.x - this.hoodBirdPosVec.x;
+      const dz = this.hoodBirdNextVec.z - this.hoodBirdPosVec.z;
+      const targetYaw = Math.atan2(dx, dz);
+      bird.group.rotation.set(0, p > 0.85 ? THREE.MathUtils.lerp(targetYaw, side * -0.58, (p - 0.85) / 0.15) : targetYaw, side * 0.16 * (1 - p));
+      bird.setWingState('flying', tAnim * 26, 0.84 * (1 - p * 0.28));
+      bird.headPivot.rotation.set(0, 0, 0);
+      bird.tailPivot.rotation.x = 0.08;
+
+      if (this.hoodBirdTimer <= 0) {
+        this.hoodBirdPhase = 'perched';
+        this.hoodBirdTimer = 10.0; // Stay perched for exactly 10 seconds!
+      }
+      return;
+    }
+
+    if (this.hoodBirdPhase === 'perched') {
+      // Cute alive idle animation: gentle head tilts, look around, tiny hop, occasional wing flutter
+      let hopY = 0;
+      let hopX = 0;
+      this.hoodBirdHopTimer -= rawDt;
+      if (this.hoodBirdHopTimer < 0) {
+        if (this.hoodBirdHopTimer > -0.24) {
+          const hp = -this.hoodBirdHopTimer / 0.24;
+          hopY = Math.sin(hp * Math.PI) * 0.018;
+          hopX = Math.sin(hp * Math.PI) * side * 0.008;
+        } else {
+          this.hoodBirdHopTimer = 2.8 + Math.random() * 2.6;
+        }
+      }
+
+      this.hoodBirdFlutterTimer -= rawDt;
+      if (this.hoodBirdFlutterTimer < 0) {
+        if (this.hoodBirdFlutterTimer > -0.42) {
+          bird.setWingState('flying', tAnim * 24, 0.56);
+        } else {
+          this.hoodBirdFlutterTimer = 3.0 + Math.random() * 2.8;
+          bird.setWingState('perched', 0);
+        }
+      } else {
+        bird.setWingState('perched', 0);
+      }
+
+      // Face slightly sideways toward the driver so colorful breast, wing, eye & beak read adorably
+      bird.group.position.set(perch.x + hopX, perch.y + hopY, perch.z);
+      bird.group.rotation.set(0, side * -0.58 + Math.sin(tAnim * 0.85) * 0.14, 0);
+      bird.headPivot.rotation.set(
+        Math.sin(tAnim * 2.1) * 0.11,
+        Math.sin(tAnim * 1.4) * 0.42,
+        Math.sin(tAnim * 1.7) * 0.18
+      );
+      bird.tailPivot.rotation.x = 0.22 + Math.sin(tAnim * 3.8) * 0.11;
+
+      if (this.hoodBirdTimer <= 0) {
+        this.hoodBirdPhase = 'departing';
+        this.hoodBirdTimer = 1.45;
+      }
+      return;
+    }
+
+    // Departing: brisk joyful upward flap curving off to the side clear of the road!
+    const dur = 1.45;
+    const p = THREE.MathUtils.clamp(1 - this.hoodBirdTimer / dur, 0, 1);
+    const eased = p * p;
+
+    const ctrlX = perch.x + side * 0.26;
+    const ctrlY = perch.y + 0.14;
+    const ctrlZ = perch.z - 0.08;
+    const endX = perch.x + side * 0.64;
+    const endY = perch.y + 0.24;
+    const endZ = perch.z - 0.24;
+
+    this.evalQuadBezier(this.hoodBirdPosVec, eased, perch.x, perch.y, perch.z, ctrlX, ctrlY, ctrlZ, endX, endY, endZ);
+    this.evalQuadBezier(
+      this.hoodBirdNextVec,
+      Math.min(1, eased + 0.05),
+      perch.x,
+      perch.y,
+      perch.z,
+      ctrlX,
+      ctrlY,
+      ctrlZ,
+      endX,
+      endY,
+      endZ
+    );
+
+    bird.group.position.copy(this.hoodBirdPosVec);
+    const dx = this.hoodBirdNextVec.x - this.hoodBirdPosVec.x;
+    const dz = this.hoodBirdNextVec.z - this.hoodBirdPosVec.z;
+    bird.group.rotation.set(-0.18 * p, Math.atan2(dx, dz), side * -0.2 * p);
+    bird.setWingState('flying', tAnim * 27, 0.88);
+    bird.headPivot.rotation.set(0, 0, 0);
+    bird.tailPivot.rotation.x = 0.06;
+
+    if (this.hoodBirdTimer <= 0) {
+      this.resetHoodBird();
+    }
+  }
+
   private updateCarVisuals(
     rawDt: number,
     brakeInput: number,
@@ -2385,8 +2664,9 @@ export class GameEngine {
       }
     }
 
-    // Update live dashboard CanvasTexture when in cockpit view
+    // Update live dashboard CanvasTexture & cute hood-wiper bird visitor when in cockpit view
     if (this.playerCar.cockpitGroup.visible) {
+      this.updateHoodBird(rawDt);
       this.playerCar.updateGauges({
         speedKmh: this.speedMps * 3.6,
         rpmRatio,

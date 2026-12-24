@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BIRD_PALETTES, createColorfulBird, type BirdRig } from './birdBuilder';
 import {
   buildClusterVisorGeometry,
   buildLoftedCarGeometry,
@@ -13,6 +14,7 @@ export interface PlayerCarRig {
   bodyGroup: THREE.Group;
   cockpitGroup: THREE.Group;
   steeringWheel: THREE.Group;
+  hoodBird: BirdRig;
   rearMirrorMat: THREE.MeshBasicMaterial;
   sideMirrorMat: THREE.MeshBasicMaterial;
   wipers: THREE.Group[];
@@ -420,7 +422,6 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
   const DX = -0.34; // TRUE LEFT-HAND-DRIVE driver seat centerline!
   const dashMat = new THREE.MeshStandardMaterial({ color: '#1d2128', roughness: 0.76, metalness: 0.08 });
   const dashTopMat = new THREE.MeshStandardMaterial({ color: '#262b34', roughness: 0.7, metalness: 0.1 });
-  const headlinerMat = new THREE.MeshStandardMaterial({ color: '#d0d3d8', roughness: 0.92 });
   const trimSilver = new THREE.MeshStandardMaterial({ color: '#cfd6e0', roughness: 0.26, metalness: 0.82 });
   const trimPiano = new THREE.MeshStandardMaterial({ color: '#0f131a', roughness: 0.18, metalness: 0.55 });
   const stitchMat = new THREE.MeshStandardMaterial({ color: spec.interiorAccent, roughness: 0.5 });
@@ -445,13 +446,13 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
   const dashMesh = new THREE.Mesh(dashGeo, dashMat);
   cockpitGroup.add(dashMesh);
 
-  // Sculpted upper silver spear accent strip spanning across dash
-  const dashSpear = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.016, 0.024), trimSilver);
-  dashSpear.position.set(0, 0.76, -0.45);
+  // Sculpted upper silver spear accent strip spanning across dash (clears round AC vents cleanly)
+  const dashSpear = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.015, 0.024), trimSilver);
+  dashSpear.position.set(0, 0.748, -0.45);
   cockpitGroup.add(dashSpear);
 
   const stitchLine = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.006, 0.012), stitchMat);
-  stitchLine.position.set(0, 0.78, -0.456);
+  stitchLine.position.set(0, 0.768, -0.456);
   cockpitGroup.add(stitchLine);
 
   // Calculus-sculpted domed hood surface subtly visible beyond windshield wipers
@@ -496,14 +497,14 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
   gaugeScreen.rotation.x = -0.1;
   cockpitGroup.add(gaugeScreen);
 
-  // Outer left & right round chrome AC vents
-  for (const vx of [-0.67, 0.67]) {
-    const vOuter = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.008, 10, 22), trimSilver);
-    vOuter.position.set(vx, 0.785, -0.45);
+  // Outer left & right round chrome AC vents (raised cleanly above the horizontal silver dash spear!)
+  for (const vx of [-0.66, 0.66]) {
+    const vOuter = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.008, 12, 28), trimSilver);
+    vOuter.position.set(vx, 0.808, -0.452);
     cockpitGroup.add(vOuter);
-    const vInner = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.039, 0.02, 18), trimPiano);
+    const vInner = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.039, 0.02, 24), trimPiano);
     vInner.rotation.x = Math.PI / 2;
-    vInner.position.set(vx, 0.785, -0.458);
+    vInner.position.set(vx, 0.808, -0.46);
     cockpitGroup.add(vInner);
   }
 
@@ -564,94 +565,241 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
   gloveSeam.position.set(0.54, 0.72, -0.445);
   cockpitGroup.add(gloveSeam);
 
-  // ===== ACCURATELY ALIGNED SLIM A-PILLARS, HEADLINER & LEFT DOOR =====
-  const leftAPillarBase = new THREE.Vector3(-0.8, 0.92, -0.84);
-  const leftAPillarTop = new THREE.Vector3(-0.7, 1.48, -0.32);
-  cockpitGroup.add(createBarBetween(leftAPillarBase, leftAPillarTop, 0.08, 0.085, dashMat));
+  // ===== BLENDER-GRADE PROCEDURAL COCKPIT CORNER (DUAL-TONE A-PILLARS, SAIL PANEL, TWEETER, AERO MIRROR!) =====
+  const pillarDarkMat = new THREE.MeshStandardMaterial({ color: '#11151c', roughness: 0.78, metalness: 0.06 });
+  const pillarTrimMat = new THREE.MeshStandardMaterial({ color: '#b7bec8', roughness: 0.84, metalness: 0.04 });
+  const rubberSealMat = new THREE.MeshStandardMaterial({ color: '#0d1016', roughness: 0.88, metalness: 0.04 });
 
-  const rightAPillarBase = new THREE.Vector3(0.8, 0.92, -0.84);
-  const rightAPillarTop = new THREE.Vector3(0.7, 1.48, -0.32);
-  cockpitGroup.add(createBarBetween(rightAPillarBase, rightAPillarTop, 0.08, 0.085, dashMat));
+  // Dual-tone curved A-pillars (outer dark seal + inner light-grey molded trim) + seamless rounded top windshield arch
+  for (const side of [-1, 1] as const) {
+    // 1. Dark outer structural seal / pillar body (shifted outward/back so zero black strip peeks past grey inner trim!)
+    const outerCurve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(side * 0.822, 0.72, -0.77),
+      new THREE.Vector3(side * 0.806, 1.13, -0.608),
+      new THREE.Vector3(side * 0.715, 1.508, -0.305)
+    );
+    const outerGeo = new THREE.TubeGeometry(outerCurve, 28, 0.041, 18, false);
+    outerGeo.scale(1.0, 1.0, 1.04);
+    cockpitGroup.add(new THREE.Mesh(outerGeo, pillarDarkMat));
 
-  // Crisp thin headliner connecting top of both A-pillars
-  const headliner = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.08, 0.2), headlinerMat);
-  headliner.position.set(0, 1.495, -0.3);
-  cockpitGroup.add(headliner);
+    // 2. Light-grey inner windshield trim strip covering the entire windshield-facing edge cleanly (zero black peeking line!)
+    const innerCurve = new THREE.CubicBezierCurve3(
+      new THREE.Vector3(side * 0.772, 0.72, -0.798),
+      new THREE.Vector3(side * 0.758, 1.12, -0.635),
+      new THREE.Vector3(side * 0.718, 1.43, -0.395),
+      new THREE.Vector3(side * 0.56, 1.478, -0.315)
+    );
+    const innerGeo = new THREE.TubeGeometry(innerCurve, 32, 0.032, 18, false);
+    cockpitGroup.add(new THREE.Mesh(innerGeo, pillarTrimMat));
 
-  // Left door card framing driver cleanly
-  const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.95), dashMat);
-  leftDoor.position.set(-0.82, 0.76, -0.26);
+    // 3. Smooth rounded cowl fillet melting the pillar base right into the dashboard top
+    const cowlFillet = new THREE.Mesh(new THREE.SphereGeometry(0.05, 24, 16), pillarDarkMat);
+    cowlFillet.scale.set(0.95, 0.76, 1.45);
+    cowlFillet.position.set(side * 0.815, 0.802, -0.765);
+    cockpitGroup.add(cowlFillet);
+
+    // 4. Seamless grey upper-corner backing bridge filling the exact top triangular sky gap cleanly
+    const archBridgeCurve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(side * 0.724, 1.385, -0.415),
+      new THREE.Vector3(side * 0.708, 1.488, -0.332),
+      new THREE.Vector3(side * 0.58, 1.488, -0.315)
+    );
+    cockpitGroup.add(new THREE.Mesh(new THREE.TubeGeometry(archBridgeCurve, 18, 0.035, 14, false), pillarTrimMat));
+
+    // Subtle dark exterior backup behind upper corner arch so zero sky leaks at any angle
+    const archBack = new THREE.Mesh(new THREE.SphereGeometry(0.068, 20, 14), pillarDarkMat);
+    archBack.scale.set(1.18, 0.88, 0.92);
+    archBack.position.set(side * 0.708, 1.505, -0.345);
+    cockpitGroup.add(archBack);
+  }
+
+  // Smooth rounded horizontal headliner connecting both curved A-pillar arches seamlessly
+  const headlinerCurve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(-0.72, 1.492, -0.315),
+    new THREE.Vector3(0, 1.505, -0.318),
+    new THREE.Vector3(0.72, 1.492, -0.315)
+  );
+  cockpitGroup.add(new THREE.Mesh(new THREE.TubeGeometry(headlinerCurve, 28, 0.056, 16, false), pillarTrimMat));
+
+  // ===== FLUSH LEFT DOOR BELTLINE, MIRROR SAIL TRIANGLE & CHROME TWEETER SPEAKER =====
+  // Smooth curved lower door card sinking seamlessly into dashboard (zero sharp protruding box!)
+  const doorShape = createRoundedRectShape(1.22, 0.24, 0.065);
+  const doorGeo = new THREE.ExtrudeGeometry(doorShape, {
+    depth: 0.095,
+    bevelEnabled: true,
+    bevelSize: 0.018,
+    bevelThickness: 0.018,
+    bevelSegments: 5,
+  });
+  doorGeo.rotateY(Math.PI / 2);
+  const leftDoor = new THREE.Mesh(doorGeo, dashMat);
+  leftDoor.position.set(-0.885, 0.725, -0.36);
   cockpitGroup.add(leftDoor);
-  const doorTrim = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.02, 0.6), trimSilver);
-  doorTrim.position.set(-0.765, 0.85, -0.26);
+
+  // Dark rubber window beltline / weatherstrip running smoothly from sail panel along door top
+  const beltlineCurve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(-0.805, 0.848, -0.76),
+    new THREE.Vector3(-0.815, 0.862, -0.36),
+    new THREE.Vector3(-0.822, 0.868, 0.28)
+  );
+  cockpitGroup.add(new THREE.Mesh(new THREE.TubeGeometry(beltlineCurve, 20, 0.022, 12, false), rubberSealMat));
+
+  // Sleek silver door accent spear sitting flush along upper card (stops cleanly before dash)
+  const doorTrim = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.012, 0.56), trimSilver);
+  doorTrim.position.set(-0.772, 0.785, -0.16);
   cockpitGroup.add(doorTrim);
 
-  // ===== DUAL LIVE MIRRORS (EXACT ALIGNMENT, ZERO CLIPPING!) =====
-  // 1. Sleek LEFT SIDE-VIEW MIRROR mounted OUTSIDE left A-pillar on left door stalk
-  const sideMirrorAnchor = new THREE.Vector3(-0.86, 0.985, -0.58);
-  const sideMirrorYaw = 0.28;
-  const stalkStart = new THREE.Vector3(-0.78, 0.92, -0.63);
-  const stalkEnd = new THREE.Vector3(0.05, -0.015, -0.038)
-    .applyAxisAngle(new THREE.Vector3(0, 1, 0), sideMirrorYaw)
-    .add(sideMirrorAnchor);
-  cockpitGroup.add(createBarBetween(stalkStart, stalkEnd, 0.036, 0.036, dashMat));
+  // Compact Sleek Triangular Mirror Sail Panel sealing the corner WITHOUT covering the side-view mirror!
+  // Shape coordinates are in (u = -Z forward, v = Y up), rotated +90 deg around Y -> local +X maps to -Z!
+  const sailShape = new THREE.Shape();
+  sailShape.moveTo(0.02, -0.02);   // Rear-bottom meeting door beltline
+  sailShape.lineTo(0.24, -0.03);   // Front-bottom meeting dashboard edge
+  sailShape.quadraticCurveTo(0.255, -0.01, 0.22, 0.055); // Rounded front corner tucked into A-pillar
+  sailShape.quadraticCurveTo(0.16, 0.12, 0.095, 0.145);  // Compact sleek curve (leaves 90%+ mirror clear!)
+  sailShape.quadraticCurveTo(0.04, 0.125, 0.015, 0.035); // Smooth rear edge beside mirror
+  sailShape.closePath();
+
+  const sailGeo = new THREE.ExtrudeGeometry(sailShape, {
+    depth: 0.028,
+    bevelEnabled: true,
+    bevelSize: 0.009,
+    bevelThickness: 0.009,
+    bevelSegments: 4,
+  });
+  sailGeo.rotateY(Math.PI / 2);
+  const sailPanel = new THREE.Mesh(sailGeo, pillarDarkMat);
+  sailPanel.position.set(-0.818, 0.85, -0.525);
+  cockpitGroup.add(sailPanel);
+
+  // Signature Chrome-Ringed Door Tweeter Speaker mounted cleanly on the compact sail panel!
+  const tweeterGroup = new THREE.Group();
+  tweeterGroup.position.set(-0.768, 0.902, -0.595);
+  tweeterGroup.lookAt(-0.34, 1.15, 0.12);
+  cockpitGroup.add(tweeterGroup);
+
+  const tweeterOuterBezel = new THREE.Mesh(
+    new THREE.TorusGeometry(0.025, 0.0058, 16, 40),
+    trimSilver
+  );
+  tweeterGroup.add(tweeterOuterBezel);
+
+  const tweeterFlange = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.029, 0.034, 0.034, 32),
+    trimPiano
+  );
+  tweeterFlange.rotation.x = Math.PI / 2;
+  tweeterFlange.position.z = -0.017;
+  tweeterGroup.add(tweeterFlange);
+
+  const tweeterGrille = new THREE.Mesh(
+    new THREE.CircleGeometry(0.022, 32),
+    new THREE.MeshStandardMaterial({ color: '#0c1016', roughness: 0.92, metalness: 0.1 })
+  );
+  tweeterGrille.position.z = 0.002;
+  tweeterGroup.add(tweeterGrille);
+
+  // Subtle recessed inner ring inside speaker grille for depth
+  const tweeterInnerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.017, 0.0014, 8, 28),
+    new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.5, metalness: 0.5 })
+  );
+  tweeterInnerRing.position.z = 0.0025;
+  tweeterGroup.add(tweeterInnerRing);
+
+  // ===== DUAL LIVE MIRRORS (AERODYNAMIC SCULPTED SHELL + ULTRA-SLIM BEZELS!) =====
+  // Helper: mathematically sculpted asymmetric automotive wing-mirror silhouette (wider near door, sleek swept outer edge!)
+  const createAeroMirrorShape = (halfW: number, halfH: number): THREE.Shape => {
+    const s = new THREE.Shape();
+    s.moveTo(halfW * 0.96, -halfH * 0.82); // Inner-bottom (door side)
+    s.quadraticCurveTo(halfW * 1.04, 0, halfW * 0.92, halfH * 0.92); // Inner vertical curve
+    s.quadraticCurveTo(halfW * 0.35, halfH * 1.08, -halfW * 0.72, halfH * 0.78); // Swept aerodynamic top arch
+    s.quadraticCurveTo(-halfW * 1.06, halfH * 0.55, -halfW * 1.02, -halfH * 0.22); // Rounded outer-top nose
+    s.quadraticCurveTo(-halfW * 0.98, -halfH * 0.92, -halfW * 0.52, -halfH * 0.96); // Outer-bottom cheek
+    s.quadraticCurveTo(halfW * 0.22, -halfH * 1.04, halfW * 0.96, -halfH * 0.82); // Smooth lower belly
+    return s;
+  };
+
+  const normalizePlanarUVs = (geo: THREE.BufferGeometry) => {
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const dx = Math.max(0.001, bb.max.x - bb.min.x);
+    const dy = Math.max(0.001, bb.max.y - bb.min.y);
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i, (pos.getX(i) - bb.min.x) / dx, (pos.getY(i) - bb.min.y) / dy);
+    }
+    uv.needsUpdate = true;
+  };
+
+  // 1. Sculpted Aerodynamic LEFT SIDE-VIEW MIRROR shifted outward so 95%+ of the mirror glass stays completely clear!
+  const sideMirrorAnchor = new THREE.Vector3(-0.985, 0.962, -0.562);
+  const sideMirrorYaw = 0.27;
+
+  // Solid sculpted mirror foot/stalk seamlessly joining sail panel into mirror housing back
+  const stalkCurve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(-0.805, 0.905, -0.595),
+    new THREE.Vector3(-0.855, 0.925, -0.588),
+    new THREE.Vector3(-0.915, 0.946, -0.582)
+  );
+  const stalkGeo = new THREE.TubeGeometry(stalkCurve, 14, 0.026, 16, false);
+  stalkGeo.scale(1.0, 0.72, 1.15);
+  cockpitGroup.add(new THREE.Mesh(stalkGeo, pillarDarkMat));
 
   const sideMirrorGroup = new THREE.Group();
   sideMirrorGroup.position.copy(sideMirrorAnchor);
-  sideMirrorGroup.rotation.y = sideMirrorYaw; // Angled smoothly toward driver's eyes!
+  sideMirrorGroup.rotation.y = sideMirrorYaw;
   cockpitGroup.add(sideMirrorGroup);
 
-  const sideShellShape = createRoundedRectShape(0.24, 0.132, 0.032);
   const sideShell = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(sideShellShape, { depth: 0.04, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 3 }),
+    new THREE.ExtrudeGeometry(createAeroMirrorShape(0.132, 0.072), {
+      depth: 0.048,
+      bevelEnabled: true,
+      bevelSize: 0.015,
+      bevelThickness: 0.014,
+      bevelSegments: 5,
+    }),
     paintMat
   );
-  sideShell.position.z = -0.04;
+  sideShell.position.z = -0.048;
   sideMirrorGroup.add(sideShell);
 
   const sideBezel = new THREE.Mesh(
-    new THREE.ShapeGeometry(createRoundedRectShape(0.222, 0.114, 0.024)),
+    new THREE.ShapeGeometry(createAeroMirrorShape(0.125, 0.066), 36),
     trimPiano
   );
-  sideBezel.position.z = 0.013;
+  sideBezel.position.z = 0.0145;
   sideMirrorGroup.add(sideBezel);
 
   const sideMirrorMat = new THREE.MeshBasicMaterial({ color: '#475569' });
   const sideMirrorGlass = new THREE.Mesh(
-    new THREE.ShapeGeometry(createRoundedRectShape(0.205, 0.098, 0.02)),
+    new THREE.ShapeGeometry(createAeroMirrorShape(0.118, 0.060), 36),
     sideMirrorMat
   );
-  // Normalize UVs on ShapeGeometry so full camera feed fills the mirror glass cleanly!
-  {
-    const pos = sideMirrorGlass.geometry.attributes.position;
-    const uv = sideMirrorGlass.geometry.attributes.uv;
-    for (let i = 0; i < pos.count; i++) {
-      uv.setXY(i, (pos.getX(i) + 0.1025) / 0.205, (pos.getY(i) + 0.049) / 0.098);
-    }
-    uv.needsUpdate = true;
-  }
-  sideMirrorGlass.position.z = 0.016;
+  normalizePlanarUVs(sideMirrorGlass.geometry);
+  sideMirrorGlass.position.z = 0.017;
   sideMirrorGroup.add(sideMirrorGlass);
 
-  // 2. Sleek TOP-CENTER OVAL REARVIEW MIRROR mounted neatly below headliner
-  // Stalk attaches cleanly to the BACK of the mirror housing (z = -0.398) so it never pokes through the glass!
+  // 2. Sleek TOP-CENTER OVAL REARVIEW MIRROR with razor-slim smooth black bezel
+  // Stalk attaches cleanly to the BACK of the mirror housing (z = -0.378) so it never pokes through the glass!
   const rearAnchor = new THREE.Vector3(0.08, 1.385, -0.37);
-  cockpitGroup.add(createBarBetween(new THREE.Vector3(0.08, 1.485, -0.398), new THREE.Vector3(0.08, 1.395, -0.398), 0.022, 0.022, trimPiano));
+  cockpitGroup.add(createBarBetween(new THREE.Vector3(0.08, 1.485, -0.378), new THREE.Vector3(0.08, 1.39, -0.378), 0.016, 0.016, trimPiano));
 
   const rearMirrorGroup = new THREE.Group();
   rearMirrorGroup.position.copy(rearAnchor);
   rearMirrorGroup.rotation.y = -0.08;
   cockpitGroup.add(rearMirrorGroup);
 
-  const rearShell = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.028, 32), trimPiano);
+  const rearShell = new THREE.Mesh(new THREE.CylinderGeometry(0.1025, 0.1025, 0.012, 64), trimPiano);
   rearShell.rotation.x = Math.PI / 2;
-  rearShell.scale.set(1.55, 1.0, 0.6);
+  rearShell.scale.set(1.56, 1.0, 0.608);
+  rearShell.position.z = 0.004;
   rearMirrorGroup.add(rearShell);
 
   const rearMirrorMat = new THREE.MeshBasicMaterial({ color: '#334155' });
-  const rearMirrorGlass = new THREE.Mesh(new THREE.CircleGeometry(0.1, 32), rearMirrorMat);
-  rearMirrorGlass.scale.set(1.52, 0.57, 1);
-  rearMirrorGlass.position.z = 0.016;
+  const rearMirrorGlass = new THREE.Mesh(new THREE.CircleGeometry(0.100, 64), rearMirrorMat);
+  rearMirrorGlass.scale.set(1.555, 0.60, 1);
+  rearMirrorGlass.position.z = 0.011;
   rearMirrorGroup.add(rearMirrorGlass);
 
   // ===== LEFT-HAND-DRIVE STEERING WHEEL & COLUMN (PROPERLY BEHIND HUB!) =====
@@ -732,6 +880,11 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
     cockpitGroup.add(pivot);
     wipers.push(pivot);
   }
+
+  // Cute tiny colorful bird visitor for cockpit view (lands every 2 min on left wiper / hood edge for 10s!)
+  const hoodBird = createColorfulBird(0.115, BIRD_PALETTES[0]);
+  hoodBird.group.visible = false;
+  cockpitGroup.add(hoodBird.group);
 
   // Exact driver eye camera anchor (left-hand-drive, wide unobstructed road sightline!)
   const cockpitCameraLocal = new THREE.Vector3(DX, 1.15, 0.12);
@@ -983,6 +1136,7 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
     bodyGroup,
     cockpitGroup,
     steeringWheel,
+    hoodBird,
     rearMirrorMat,
     sideMirrorMat,
     wipers,

@@ -1,4 +1,5 @@
-import Peer, { type DataConnection } from 'peerjs';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { getSupabaseClient } from './supabaseClient';
 import {
   LANE_CENTERS,
   ONLINE_MAX_PLAYERS,
@@ -15,15 +16,9 @@ type OnlineWireMsg =
   | { type: 'chat'; msg: OnlineChatMessage }
   | { type: 'leave'; id: string };
 
-const HUB_PEER_ID = 'apexcut3d-v1-online-pub-1';
+const CHANNEL_NAME = 'rh-online-pub-1';
 const BC_CHANNEL = 'apexcut3d-online-pub-1';
 const LOBBY_COUNTDOWN_SEC = 3;
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
 
 export interface OnlineRoomCallbacks {
   onChange: () => void;
@@ -41,11 +36,8 @@ export class OnlineRoom {
   public readonly racers = new Map<string, OnlineRacerState>();
   public readonly chatMessages: OnlineChatMessage[] = [];
 
-  private peer: Peer | null = null;
-  private isHub = false;
-  private hubConn: DataConnection | null = null;
-  private readonly peerConns = new Map<string, DataConnection>();
-  private readonly peerToRacerId = new Map<string, string>();
+  private channel: RealtimeChannel | null = null;
+  private channelSubscribed = false;
   private bc: BroadcastChannel | null = null;
   private lobbyTimerAccum = 0;
   private stateSendAccum = 0;
@@ -62,9 +54,6 @@ export class OnlineRoom {
   }
 
   public isCoordinator(): boolean {
-    if (this.isHub) return true;
-    if (this.hubConn) return false;
-    // In pure BroadcastChannel mode (no WebRTC hub), lowest ID coordinates start
     const ids = Array.from(this.racers.keys()).sort();
     return ids.length > 0 && ids[0] === this.selfId;
   }
@@ -103,7 +92,7 @@ export class OnlineRoom {
 
     this.addSystemChat(`${this.localName} joined the 20km lobby.`);
     this.openBroadcastChannel();
-    this.tryOpenPeerHub();
+    this.openSupabaseChannel();
 
     this.beforeUnloadHandler = () => {
       this.broadcastLeave();
@@ -150,16 +139,7 @@ export class OnlineRoom {
       const data = ev.data;
       if (!data || data.senderId === this.selfId || !data.msg) return;
       if (this.transport === 'solo') this.transport = 'local';
-      this.handleIncoming(data.msg, false);
-      if (data.msg.type === 'join' && (this.status === 'searching' || this.status === 'countdown')) {
-        const me = this.racers.get(this.selfId);
-        if (me) {
-          this.bc?.postMessage({
-            senderId: this.selfId,
-            msg: { type: 'state', racer: { ...me, isSelf: false } } satisfies OnlineWireMsg,
-          });
-        }
-      }
+      this.handleIncoming(data.msg);
     };
 
     const me = this.racers.get(this.selfId);
@@ -171,136 +151,71 @@ export class OnlineRoom {
     }
   }
 
-  private tryOpenPeerHub(): void {
-    try {
-      const peer = new Peer(HUB_PEER_ID, {
-        config: { iceServers: ICE_SERVERS },
-      });
-      this.peer = peer;
+  private openSupabaseChannel(): void {
+    const sb = getSupabaseClient();
+    if (!sb) return;
 
-      peer.on('open', () => {
-        this.isHub = true;
-        if (this.transport === 'solo') this.transport = 'webrtc';
+    const channel = sb.channel(CHANNEL_NAME, {
+      config: {
+        broadcast: { self: false, ack: false },
+        presence: { key: this.selfId },
+      },
+    });
+    this.channel = channel;
+
+    channel.on('broadcast', { event: 'online' }, ({ payload }) => {
+      if (!payload || typeof payload !== 'object') return;
+      const data = payload as { senderId?: string; msg?: OnlineWireMsg };
+      if (!data.msg || data.senderId === this.selfId) return;
+      this.transport = 'webrtc';
+      this.handleIncoming(data.msg);
+    });
+
+    channel.on('presence', { event: 'leave' }, ({ key }) => {
+      if (this.channel !== channel) return;
+      if (key && key !== this.selfId) {
+        this.removeRacerById(key);
+      }
+    });
+
+    channel.subscribe((status) => {
+      if (this.channel !== channel) return;
+      if (status === 'SUBSCRIBED') {
+        this.channelSubscribed = true;
+        this.transport = 'webrtc';
+        channel.track({ racerId: this.selfId }).catch(() => {});
+        const me = this.racers.get(this.selfId);
+        if (me) {
+          this.sendWire({ type: 'join', racer: { ...me, isSelf: false } });
+        }
         this.updateWaitingMessage();
         this.callbacks.onChange();
-      });
-
-      peer.on('connection', (conn) => {
-        this.setupHubClientConn(conn);
-      });
-
-      peer.on('error', (err) => {
-        const type = (err as { type?: string })?.type ?? '';
-        if (type === 'unavailable-id') {
-          this.isHub = false;
-          try {
-            peer.destroy();
-          } catch {
-            // ignore
-          }
-          this.connectAsPeerClient();
-        } else if (this.transport === 'solo') {
-          this.statusMessage = `Online signaling unavailable. Waiting for players (${this.racers.size}/${ONLINE_MAX_PLAYERS}).`;
-          this.callbacks.onChange();
-        }
-      });
-    } catch {
-      this.statusMessage = `Waiting for players (${this.racers.size}/${ONLINE_MAX_PLAYERS}).`;
-      this.callbacks.onChange();
-    }
-  }
-
-  private connectAsPeerClient(): void {
-    try {
-      const peer = new Peer({
-        config: { iceServers: ICE_SERVERS },
-      });
-      this.peer = peer;
-
-      peer.on('open', () => {
-        const conn = peer.connect(HUB_PEER_ID, { reliable: true });
-        this.hubConn = conn;
-
-        conn.on('open', () => {
-          this.transport = 'webrtc';
-          const me = this.racers.get(this.selfId);
-          if (me) {
-            conn.send({ type: 'join', racer: { ...me, isSelf: false } } satisfies OnlineWireMsg);
-          }
-          this.updateWaitingMessage();
-          this.callbacks.onChange();
-        });
-
-        conn.on('data', (raw) => {
-          this.handleIncoming(raw as OnlineWireMsg, false);
-        });
-
-        conn.on('close', () => {
-          this.hubConn = null;
-          this.statusMessage = 'Disconnected from online lobby host.';
-          this.callbacks.onChange();
-        });
-      });
-
-      peer.on('error', () => {
-        this.hubConn = null;
-        this.statusMessage = 'Could not reach lobby host. Retrying or waiting in local tab mode.';
+      } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && this.transport === 'solo') {
+        this.channelSubscribed = false;
+        this.statusMessage = `Online cloud unavailable. Waiting for players (${this.racers.size}/${ONLINE_MAX_PLAYERS}).`;
         this.callbacks.onChange();
-      });
-    } catch {
-      // keep BroadcastChannel alive
-    }
-  }
-
-  private setupHubClientConn(conn: DataConnection): void {
-    // Strictly cap lobby at 10 real players
-    if (this.racers.size >= ONLINE_MAX_PLAYERS || this.status === 'racing') {
-      conn.close();
-      return;
-    }
-    this.peerConns.set(conn.peer, conn);
-    this.transport = 'webrtc';
-
-    conn.on('open', () => {
-      const rosterMsg: OnlineWireMsg = {
-        type: 'roster',
-        racers: Array.from(this.racers.values()).map((r) => ({ ...r, isSelf: false })),
-        status: this.status === 'racing' || this.status === 'finished' ? 'racing' : this.status === 'countdown' ? 'countdown' : 'searching',
-        seed: this.seed,
-        countdownSec: this.lobbyCountdownSec,
-      };
-      conn.send(rosterMsg);
-    });
-
-    conn.on('data', (raw) => {
-      const msg = raw as OnlineWireMsg;
-      if (msg.type === 'join' || msg.type === 'state') {
-        this.peerToRacerId.set(conn.peer, msg.racer.id);
-      }
-      this.handleIncoming(msg, true, conn.peer);
-    });
-
-    conn.on('close', () => {
-      this.peerConns.delete(conn.peer);
-      const rid = this.peerToRacerId.get(conn.peer);
-      this.peerToRacerId.delete(conn.peer);
-      if (rid) {
-        this.removeRacerById(rid, true);
       }
     });
   }
 
-  private sendWire(msg: OnlineWireMsg, excludePeerId?: string): void {
+  private sendWire(msg: OnlineWireMsg): void {
+    if (this.channel && this.channelSubscribed) {
+      this.channel
+        .send({
+          type: 'broadcast',
+          event: 'online',
+          payload: { senderId: this.selfId, msg },
+        })
+        .catch(() => {
+          // ignore transient send errors
+        });
+    }
     if (this.bc) {
-      this.bc.postMessage({ senderId: this.selfId, msg });
-    }
-    if (this.isHub) {
-      for (const [pid, conn] of this.peerConns) {
-        if (pid === excludePeerId || !conn.open) continue;
-        conn.send(msg);
+      try {
+        this.bc.postMessage({ senderId: this.selfId, msg });
+      } catch {
+        // ignore closed channel
       }
-    } else if (this.hubConn && this.hubConn.open) {
-      this.hubConn.send(msg);
     }
   }
 
@@ -318,7 +233,6 @@ export class OnlineRoom {
         }
       }
     } else if (this.status === 'countdown') {
-      // Someone left before race started — cancel countdown and wait again!
       this.status = 'searching';
       this.lobbyCountdownSec = LOBBY_COUNTDOWN_SEC;
       this.lobbyTimerAccum = 0;
@@ -327,7 +241,7 @@ export class OnlineRoom {
     this.updateWaitingMessage();
   }
 
-  private handleIncoming(msg: OnlineWireMsg, relayFromHub: boolean, fromPeerId?: string): void {
+  private handleIncoming(msg: OnlineWireMsg): void {
     if (!this.active) return;
 
     if (msg.type === 'join') {
@@ -338,8 +252,14 @@ export class OnlineRoom {
       if (!existed) {
         this.addSystemChat(`${msg.racer.name} joined (${this.racers.size}/${ONLINE_MAX_PLAYERS})!`);
       }
+      // Reply with our own presence state so newly joined player sees everyone instantly
+      if (this.status === 'searching' || this.status === 'countdown') {
+        const me = this.racers.get(this.selfId);
+        if (me) {
+          this.sendWire({ type: 'state', racer: { ...me, isSelf: false } });
+        }
+      }
       this.checkLobbyReadyState();
-      if (relayFromHub) this.sendWire(msg, fromPeerId);
       this.callbacks.onChange();
       return;
     }
@@ -392,7 +312,7 @@ export class OnlineRoom {
     if (msg.type === 'state') {
       if (msg.racer.id === this.selfId) return;
       const existed = this.racers.has(msg.racer.id);
-      if (!existed && this.status === 'racing') return; // Don't re-add players who already left
+      if (!existed && this.status === 'racing') return;
       if (!existed && this.racers.size >= ONLINE_MAX_PLAYERS) return;
       this.racers.set(msg.racer.id, { ...msg.racer, isSelf: false });
       if (!existed && (this.status === 'searching' || this.status === 'countdown')) {
@@ -400,32 +320,27 @@ export class OnlineRoom {
         this.checkLobbyReadyState();
         this.callbacks.onChange();
       }
-      if (relayFromHub) this.sendWire(msg, fromPeerId);
       return;
     }
 
     if (msg.type === 'chat') {
       if (this.chatMessages.some((c) => c.id === msg.msg.id)) return;
       this.pushChat(msg.msg);
-      if (relayFromHub) this.sendWire(msg, fromPeerId);
       this.callbacks.onChange();
       return;
     }
 
     if (msg.type === 'leave') {
-      this.removeRacerById(msg.id, relayFromHub, fromPeerId);
+      this.removeRacerById(msg.id);
     }
   }
 
-  private removeRacerById(id: string, relay: boolean, excludePeerId?: string): void {
+  private removeRacerById(id: string): void {
     const r = this.racers.get(id);
     if (!r) return;
     this.racers.delete(id);
     this.addSystemChat(`${r.name} left — removed from scoreboard.`);
     this.checkLobbyReadyState();
-    if (relay) {
-      this.sendWire({ type: 'leave', id }, excludePeerId);
-    }
     this.callbacks.onChange();
   }
 
@@ -519,9 +434,9 @@ export class OnlineRoom {
       me.lossTimeSec = selfState.lossTimeSec;
     }
 
-    // Broadcast local player state at ~15 Hz
+    // Broadcast local player state at ~10 Hz (smooth with interpolation + gentle on Supabase quota)
     this.stateSendAccum += rawDt;
-    if (this.stateSendAccum >= 0.066 && me) {
+    if (this.stateSendAccum >= 0.1 && me) {
       this.stateSendAccum = 0;
       this.sendWire({ type: 'state', racer: { ...me, isSelf: false } });
     }
@@ -597,32 +512,17 @@ export class OnlineRoom {
       this.bc.close();
       this.bc = null;
     }
-    for (const conn of this.peerConns.values()) {
-      try {
-        conn.close();
-      } catch {
-        // ignore
+    this.channelSubscribed = false;
+    const ch = this.channel;
+    this.channel = null;
+    if (ch) {
+      const sb = getSupabaseClient();
+      if (sb) {
+        sb.removeChannel(ch).catch(() => {
+          // ignore
+        });
       }
     }
-    this.peerConns.clear();
-    this.peerToRacerId.clear();
-    if (this.hubConn) {
-      try {
-        this.hubConn.close();
-      } catch {
-        // ignore
-      }
-      this.hubConn = null;
-    }
-    if (this.peer) {
-      try {
-        this.peer.destroy();
-      } catch {
-        // ignore
-      }
-      this.peer = null;
-    }
-    this.isHub = false;
     this.active = false;
     this.status = 'idle';
     this.transport = 'solo';

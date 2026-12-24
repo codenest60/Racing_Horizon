@@ -279,10 +279,10 @@ html, body, #app, #canvas-root {
   width: 100%;
   margin: 0 auto;
   border-radius: 18px;
-  padding: 18px;
+  padding: 16px 18px 8px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .selector-row {
@@ -378,6 +378,19 @@ html, body, #app, #canvas-root {
 }
 .menu-actions .btn-primary span {
   font-size: 1.25rem;
+}
+.dev-credit {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  line-height: 1.1;
+  color: rgba(148, 163, 184, 0.8);
+  margin-top: -8px;
+}
+.dev-credit span {
+  color: #e2e8f0;
+  font-weight: 800;
 }
 
 /* ==================== GARAGE ==================== */
@@ -1061,6 +1074,13 @@ html, body, #app, #canvas-root {
   font-weight: 900;
   letter-spacing: 0.22em;
   color: #7dd3fc;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+#btn-mp-copy:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .mp-input {
   width: 100%;

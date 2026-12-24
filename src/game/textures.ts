@@ -311,7 +311,7 @@ function createHighwaySignTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 58px sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('GREEN VALLEY', 62, 105);
+  ctx.fillText('BREEZEWAY RIDGE', 62, 105);
   ctx.font = 'bold 42px sans-serif';
   ctx.fillStyle = '#d1fae5';
   ctx.fillText('HIGHWAY  ↗', 62, 178);

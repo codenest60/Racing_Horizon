@@ -291,8 +291,9 @@ function updateHud(h: HudSnapshot): void {
     $('hud-timer').style.color = rem < 400 ? '#22c55e' : '#38bdf8';
   } else if (h.mp.active && h.mp.config.mode === 'timer') {
     timerCard.style.display = '';
-    $('hud-timer').textContent = `${Math.ceil(h.timeRemaining)}s`;
-    $('hud-timer').style.color = h.timeRemaining <= 10 ? '#ef4444' : '#fde047';
+    const secs = Math.ceil(h.timeRemaining);
+    $('hud-timer').textContent = secs >= 60 ? formatMmSs(secs) : `${secs}s`;
+    $('hud-timer').style.color = secs <= 10 ? '#ef4444' : '#fde047';
   } else if (h.mp.active && h.mp.config.mode === 'distance') {
     timerCard.style.display = '';
     const rem = Math.max(0, h.mp.targetDistanceM - h.distanceM);
@@ -304,8 +305,9 @@ function updateHud(h: HudSnapshot): void {
     $('hud-timer').style.color = '#c084fc';
   } else if (h.gameMode === 'timeattack') {
     timerCard.style.display = '';
-    $('hud-timer').textContent = `${Math.ceil(h.timeRemaining)}s`;
-    $('hud-timer').style.color = h.timeRemaining <= 10 ? '#ef4444' : '#fde047';
+    const secs = Math.ceil(h.timeRemaining);
+    $('hud-timer').textContent = secs >= 60 ? formatMmSs(secs) : `${secs}s`;
+    $('hud-timer').style.color = secs <= 10 ? '#ef4444' : '#fde047';
   } else {
     timerCard.style.display = 'none';
   }
@@ -313,15 +315,17 @@ function updateHud(h: HudSnapshot): void {
   // Play with Friends lobby sync
   if (h.phase === 'multiplayer') {
     const mp = h.mp;
-    $('mp-host-code').textContent = mp.roomCode || '------';
+    const isHost = mp.role === 'host';
+    $('mp-host-code').textContent = isHost && mp.roomCode ? mp.roomCode : '------';
+    ($('btn-mp-copy') as HTMLButtonElement).disabled = !isHost || !mp.roomCode;
     $('mp-status-text').textContent = mp.statusMessage;
     const dot = $('mp-status-dot');
     dot.className = `mp-status-dot ${mp.status === 'connected' ? 'connected' : mp.status === 'waiting' || mp.status === 'creating' || mp.status === 'joining' ? 'waiting' : mp.status === 'error' ? 'error' : ''}`;
-    $('mp-transport-badge').textContent = mp.transport === 'webrtc' ? 'ONLINE P2P' : mp.transport === 'local' ? 'LOCAL TABS' : mp.status === 'waiting' ? 'WAITING' : 'READY';
+    $('mp-transport-badge').textContent = mp.transport === 'webrtc' ? 'ONLINE CLOUD' : mp.transport === 'local' ? 'LOCAL TABS' : mp.status === 'waiting' ? 'WAITING' : 'READY';
 
-    // 5-minute join code validity countdown badge
+    // 5-minute join code validity countdown badge (only shown inside Host's Create Room box)
     const timerEl = $('mp-code-timer');
-    if (mp.roomCode && mp.codeExpiresAt > 0) {
+    if (isHost && mp.roomCode && mp.codeExpiresAt > 0) {
       timerEl.classList.remove('hidden', 'warning', 'expired');
       if (mp.codeExpired || mp.codeRemainingSec <= 0) {
         timerEl.textContent = 'EXPIRED';
@@ -335,10 +339,10 @@ function updateHud(h: HudSnapshot): void {
     }
 
     const hostBtn = $('btn-mp-host');
-    hostBtn.textContent = mp.role === 'host' ? 'NEW CODE' : 'CREATE ROOM';
+    hostBtn.textContent = isHost ? 'NEW CODE' : 'CREATE ROOM';
 
     const closeBtn = $('btn-mp-close-game');
-    closeBtn.classList.toggle('hidden', mp.role !== 'host');
+    closeBtn.classList.toggle('hidden', !isHost);
 
     // Roster of Host + Friends
     const totalCount = mp.players.length;
@@ -408,7 +412,7 @@ function updateHud(h: HudSnapshot): void {
     $('online-status-text').textContent = o.statusMessage;
     $('online-lobby-timer').textContent = o.status === 'countdown' ? `${o.lobbyCountdownSec}s` : `${o.totalRacers}/10`;
     $('online-status-dot').className = `mp-status-dot ${o.totalRacers >= 10 ? 'connected' : 'waiting'}`;
-    $('online-transport-badge').textContent = o.transport === 'webrtc' ? 'ONLINE P2P' : o.transport === 'local' ? 'LOCAL TABS' : 'LIVE LOBBY';
+    $('online-transport-badge').textContent = o.transport === 'webrtc' ? 'ONLINE CLOUD' : o.transport === 'local' ? 'LOCAL TABS' : 'LIVE LOBBY';
 
     const rosterEl = $('online-roster');
     rosterEl.innerHTML = '';
@@ -845,28 +849,93 @@ $('btn-pause-host-close').addEventListener('click', () => engine.closeMpGameByHo
 $('btn-mp-host').addEventListener('click', () => {
   const code = engine.hostMpRoom();
   $('mp-host-code').textContent = code;
-});
-$('btn-mp-copy').addEventListener('click', () => {
-  const code = $('mp-host-code').textContent?.trim() ?? '';
-  if (code && code !== '------') {
-    navigator.clipboard?.writeText(code).catch(() => {});
-    $('btn-mp-copy').textContent = 'COPIED!';
-    window.setTimeout(() => {
-      $('btn-mp-copy').textContent = 'COPY';
-    }, 1200);
+  if (mpJoinInput.value.replace(/\D/g, '').slice(0, 6) === code) {
+    mpJoinInput.value = '';
   }
 });
+async function copyTextReliable(text: string): Promise<boolean> {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback (e.g. iframe permissions or browser restrictions)
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+$('btn-mp-copy').addEventListener('click', async () => {
+  const code = $('mp-host-code').textContent?.trim() ?? '';
+  if (!code || code === '------') return;
+  const copyBtn = $('btn-mp-copy');
+  const ok = await copyTextReliable(code);
+  copyBtn.textContent = ok ? 'COPIED!' : 'SELECT & COPY';
+  window.setTimeout(() => {
+    copyBtn.textContent = 'COPY';
+  }, 1500);
+});
 const mpJoinInput = $('mp-join-input') as HTMLInputElement;
+const notifySelfCodeBlocked = (hostCode: string) => {
+  const statusEl = $('mp-status-text');
+  const dot = $('mp-status-dot');
+  statusEl.textContent = `You cannot paste or type your own hosted code (${hostCode}) in Join Room.`;
+  dot.className = 'mp-status-dot error';
+};
+
+mpJoinInput.addEventListener('paste', (e) => {
+  const hostCode = engine.getHostedRoomCode();
+  const pasted = (e.clipboardData?.getData('text') ?? '').replace(/\D/g, '').slice(0, 6);
+  const current = mpJoinInput.value.replace(/\D/g, '');
+  if (hostCode && (pasted === hostCode || (current + pasted).slice(0, 6) === hostCode)) {
+    e.preventDefault();
+    notifySelfCodeBlocked(hostCode);
+  }
+});
+
 mpJoinInput.addEventListener('input', () => {
-  mpJoinInput.value = mpJoinInput.value.replace(/\D/g, '').slice(0, 6);
+  const clean = mpJoinInput.value.replace(/\D/g, '').slice(0, 6);
+  const hostCode = engine.getHostedRoomCode();
+  if (hostCode && clean === hostCode) {
+    mpJoinInput.value = '';
+    notifySelfCodeBlocked(hostCode);
+    return;
+  }
+  mpJoinInput.value = clean;
 });
-$('btn-mp-join').addEventListener('click', () => {
-  engine.joinMpRoom(mpJoinInput.value);
-});
+
+const tryJoinMpRoom = () => {
+  const hostCode = engine.getHostedRoomCode();
+  const clean = mpJoinInput.value.replace(/\D/g, '').slice(0, 6);
+  if (hostCode && clean === hostCode) {
+    mpJoinInput.value = '';
+    notifySelfCodeBlocked(hostCode);
+    return;
+  }
+  engine.joinMpRoom(clean);
+};
+
+$('btn-mp-join').addEventListener('click', tryJoinMpRoom);
 mpJoinInput.addEventListener('keydown', (e) => {
   e.stopPropagation();
   if (e.key === 'Enter') {
-    engine.joinMpRoom(mpJoinInput.value);
+    tryJoinMpRoom();
   }
 });
 document.querySelectorAll<HTMLButtonElement>('#mp-mode-group button').forEach((btn) => {

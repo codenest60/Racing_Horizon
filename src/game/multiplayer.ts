@@ -1,4 +1,5 @@
-import Peer, { type DataConnection } from 'peerjs';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { getSupabaseClient } from './supabaseClient';
 import {
   MP_CODE_TTL_MS,
   MP_MAX_PLAYERS,
@@ -87,7 +88,13 @@ export type MpMessage =
 
 interface BroadcastEnvelope {
   senderId: string;
+  targetId?: string;
   payload: MpMessage;
+}
+
+interface PresenceMeta {
+  playerId?: string;
+  role?: MpRole;
 }
 
 export interface MpCallbacks {
@@ -99,13 +106,8 @@ export interface MpCallbacks {
   getRosterSnapshot: () => { players: MpPlayerState[]; config: MpMatchConfig; started: boolean };
 }
 
-const PEER_PREFIX = 'apexcut3d-v2-friends-';
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
+const CHANNEL_PREFIX = 'rh-friends-';
+const BC_PREFIX = 'apexcut3d-friends-';
 
 export const HOST_CLOSED_DEFAULT_MSG = 'Host game off kore diyeche. Game close kora hoyeche.';
 
@@ -140,21 +142,21 @@ export class MultiplayerClient {
   public transport: 'webrtc' | 'local' | 'none' = 'none';
   public status: MpConnStatus = 'idle';
 
-  private peer: Peer | null = null;
-  private hostConn: DataConnection | null = null;
-  private readonly guestConns = new Map<string, DataConnection>();
-  private readonly peerToPlayerId = new Map<string, string>();
+  private channel: RealtimeChannel | null = null;
+  private channelSubscribed = false;
+  private readonly knownGuestIds = new Set<string>();
   private readonly usedCodes = new Set<string>();
   private bc: BroadcastChannel | null = null;
   private joinTimer: number | null = null;
+  private retryTimer: number | null = null;
   private expiryTimer: number | null = null;
   private closingTimer: number | null = null;
   private beforeUnloadHandler: (() => void) | null = null;
-  private peerReady = false;
   private connected = false;
   private myHello: MpHelloMsg | null = null;
   private hostRetries = 0;
   private hostClosedNotified = false;
+  private hostPeerIdSeen: string | null = null;
 
   constructor(private readonly callbacks: MpCallbacks) {}
 
@@ -186,7 +188,7 @@ export class MultiplayerClient {
         this.codeExpired = true;
         if (this.role === 'host') {
           this.setStatus(
-            this.guestConns.size > 0 || this.connected ? 'connected' : 'waiting',
+            this.knownGuestIds.size > 0 || this.connected ? 'connected' : 'waiting',
             `Join code ${this.roomCode} expired (5 min). Click NEW CODE for a fresh code.`
           );
         }
@@ -206,9 +208,15 @@ export class MultiplayerClient {
     this.detachBeforeUnload();
     this.beforeUnloadHandler = () => {
       if (this.role === 'host') {
-        this.send({ type: 'host-closed', message: HOST_CLOSED_DEFAULT_MSG });
+        this.emitEnvelope({
+          senderId: this.playerId,
+          payload: { type: 'host-closed', message: HOST_CLOSED_DEFAULT_MSG },
+        });
       } else if (this.connected) {
-        this.send({ type: 'leave', playerId: this.playerId });
+        this.emitEnvelope({
+          senderId: this.playerId,
+          payload: { type: 'leave', playerId: this.playerId },
+        });
       }
     };
     window.addEventListener('beforeunload', this.beforeUnloadHandler);
@@ -221,106 +229,36 @@ export class MultiplayerClient {
     }
   }
 
+  private emitEnvelope(env: BroadcastEnvelope): void {
+    if (this.channel && this.channelSubscribed) {
+      this.channel
+        .send({
+          type: 'broadcast',
+          event: 'mp',
+          payload: env,
+        })
+        .catch(() => {
+          // Ignore transient send failures
+        });
+    }
+    if (this.bc) {
+      try {
+        this.bc.postMessage(env);
+      } catch {
+        // Ignore closed channel
+      }
+    }
+  }
+
   private openLocalChannel(code: string): void {
     this.closeLocalChannel();
     if (typeof BroadcastChannel === 'undefined') return;
-    this.bc = new BroadcastChannel(`apexcut3d-friends-${code}`);
+    this.bc = new BroadcastChannel(`${BC_PREFIX}${code}`);
     this.bc.onmessage = (ev: MessageEvent<BroadcastEnvelope>) => {
       const env = ev.data;
       if (!env || env.senderId === this.playerId || !env.payload) return;
-      const msg = env.payload;
-
-      if (msg.type === 'host-closed') {
-        if (this.role === 'guest') {
-          this.triggerHostClosed(msg.message || HOST_CLOSED_DEFAULT_MSG);
-        }
-        return;
-      }
-
-      if (this.role === 'host') {
-        if (msg.type === 'hello') {
-          if (this.isCodeExpired()) {
-            this.bc?.postMessage({
-              senderId: this.playerId,
-              payload: {
-                type: 'error',
-                reason: 'expired',
-                message: 'Join code expired (5 min limit). Ask the host for a new code.',
-              },
-            } satisfies BroadcastEnvelope);
-            return;
-          }
-          const snap = this.callbacks.getRosterSnapshot();
-          if (snap.started) {
-            this.bc?.postMessage({
-              senderId: this.playerId,
-              payload: {
-                type: 'error',
-                reason: 'started',
-                message: 'Race already started. Wait for the next round.',
-              },
-            } satisfies BroadcastEnvelope);
-            return;
-          }
-          if (snap.players.length >= MP_MAX_PLAYERS) {
-            this.bc?.postMessage({
-              senderId: this.playerId,
-              payload: {
-                type: 'error',
-                reason: 'full',
-                message: `Room is full (${MP_MAX_PLAYERS}/${MP_MAX_PLAYERS}).`,
-              },
-            } satisfies BroadcastEnvelope);
-            return;
-          }
-          if (this.transport === 'none') this.transport = 'local';
-          this.connected = true;
-          this.callbacks.onMessage(msg);
-          const updated = this.callbacks.getRosterSnapshot();
-          this.bc?.postMessage({
-            senderId: this.playerId,
-            payload: {
-              type: 'roster',
-              players: updated.players.map((p) => ({ ...p, isSelf: false })),
-              config: updated.config,
-              codeExpiresAt: this.codeExpiresAt,
-              started: updated.started,
-            },
-          } satisfies BroadcastEnvelope);
-          this.setStatus('connected', `${updated.players.length} players in room (Local Tabs)`);
-          return;
-        }
-        if (msg.type === 'leave') {
-          this.callbacks.onPlayerDisconnected(msg.playerId);
-          return;
-        }
-        this.callbacks.onMessage(msg);
-        return;
-      }
-
-      // Guest handling local channel messages
-      if (msg.type === 'error') {
-        this.clearJoinTimer();
-        this.setStatus('error', msg.message);
-        return;
-      }
-      if (!this.connected && (msg.type === 'roster' || msg.type === 'hello')) {
-        this.transport = 'local';
-        this.connected = true;
-        this.clearJoinTimer();
-        this.closePeer();
-        if (msg.type === 'roster') {
-          this.codeExpiresAt = msg.codeExpiresAt;
-          this.codeExpired = Date.now() >= msg.codeExpiresAt;
-          this.startExpiryTimer();
-        }
-        this.setStatus('connected', 'Connected to Host (Local Tabs)');
-      }
-      if (msg.type === 'leave') {
-        this.callbacks.onPlayerDisconnected(msg.playerId);
-        return;
-      }
-      this.callbacks.onMessage(msg);
+      if (env.targetId && env.targetId !== this.playerId) return;
+      this.handleEnvelope(env, 'local');
     };
   }
 
@@ -331,39 +269,28 @@ export class MultiplayerClient {
     }
   }
 
-  private closePeer(): void {
-    for (const conn of this.guestConns.values()) {
-      try {
-        conn.close();
-      } catch {
-        // ignore
+  private closeRealtimeChannel(): void {
+    this.channelSubscribed = false;
+    const ch = this.channel;
+    this.channel = null;
+    if (ch) {
+      const sb = getSupabaseClient();
+      if (sb) {
+        sb.removeChannel(ch).catch(() => {
+          // ignore teardown errors
+        });
       }
     }
-    this.guestConns.clear();
-    this.peerToPlayerId.clear();
-    if (this.hostConn) {
-      try {
-        this.hostConn.close();
-      } catch {
-        // ignore
-      }
-      this.hostConn = null;
-    }
-    if (this.peer) {
-      try {
-        this.peer.destroy();
-      } catch {
-        // ignore
-      }
-      this.peer = null;
-    }
-    this.peerReady = false;
   }
 
-  private clearJoinTimer(): void {
+  private clearJoinTimers(): void {
     if (this.joinTimer !== null) {
       window.clearTimeout(this.joinTimer);
       this.joinTimer = null;
+    }
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
     }
   }
 
@@ -375,186 +302,258 @@ export class MultiplayerClient {
     this.callbacks.onHostClosed(msg);
   }
 
-  private bindGuestConnectionOnHost(conn: DataConnection): void {
-    conn.on('open', () => {
-      if (this.isCodeExpired()) {
-        conn.send({
-          type: 'error',
-          reason: 'expired',
-          message: 'Join code expired (5 min limit). Ask the host for a new code.',
-        } satisfies MpErrorMsg);
-        window.setTimeout(() => {
-          try {
-            conn.close();
-          } catch {
-            // ignore
-          }
-        }, 120);
-        return;
-      }
-      const snap = this.callbacks.getRosterSnapshot();
-      if (snap.started) {
-        conn.send({
-          type: 'error',
-          reason: 'started',
-          message: 'Race already started. Wait for the next round.',
-        } satisfies MpErrorMsg);
-        window.setTimeout(() => {
-          try {
-            conn.close();
-          } catch {
-            // ignore
-          }
-        }, 120);
-        return;
-      }
-      if (snap.players.length >= MP_MAX_PLAYERS) {
-        conn.send({
-          type: 'error',
-          reason: 'full',
-          message: `Room is full (${MP_MAX_PLAYERS}/${MP_MAX_PLAYERS}).`,
-        } satisfies MpErrorMsg);
-        window.setTimeout(() => {
-          try {
-            conn.close();
-          } catch {
-            // ignore
-          }
-        }, 120);
-        return;
-      }
-
-      this.guestConns.set(conn.peer, conn);
-      this.transport = 'webrtc';
-      this.connected = true;
-
-      conn.send({
-        type: 'roster',
-        players: snap.players.map((p) => ({ ...p, isSelf: false })),
-        config: snap.config,
-        codeExpiresAt: this.codeExpiresAt,
-        started: snap.started,
-      } satisfies MpRosterMsg);
+  private handleGuestLeft(guestId: string): void {
+    if (!this.knownGuestIds.delete(guestId)) return;
+    this.callbacks.onPlayerDisconnected(guestId);
+    this.emitEnvelope({
+      senderId: this.playerId,
+      payload: { type: 'leave', playerId: guestId },
     });
-
-    conn.on('data', (raw) => {
-      const msg = raw as MpMessage;
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'hello') {
-        this.peerToPlayerId.set(conn.peer, msg.playerId);
-        this.callbacks.onMessage(msg, conn.peer);
-        this.relayFromHost(msg, conn.peer);
-        const snap = this.callbacks.getRosterSnapshot();
-        this.setStatus('connected', `${snap.players.length} players ready (Online PC)`);
-        return;
-      }
-      if (msg.type === 'leave') {
-        this.handleGuestDisconnected(conn.peer);
-        return;
-      }
-      if (msg.type === 'state') {
-        this.peerToPlayerId.set(conn.peer, msg.playerId);
-      }
-      this.callbacks.onMessage(msg, conn.peer);
-      this.relayFromHost(msg, conn.peer);
-    });
-
-    conn.on('close', () => {
-      this.handleGuestDisconnected(conn.peer);
-    });
-
-    conn.on('error', () => {
-      this.handleGuestDisconnected(conn.peer);
-    });
-  }
-
-  private handleGuestDisconnected(peerId: string): void {
-    const existed = this.guestConns.delete(peerId);
-    const pid = this.peerToPlayerId.get(peerId);
-    this.peerToPlayerId.delete(peerId);
-    if (!existed && !pid) return;
-    if (pid) {
-      this.callbacks.onPlayerDisconnected(pid);
-      this.relayFromHost({ type: 'leave', playerId: pid }, peerId);
-    }
     const snap = this.callbacks.getRosterSnapshot();
     const otherCount = snap.players.filter((p) => !p.isSelf).length;
     if (otherCount === 0) {
       this.connected = false;
-      this.setStatus('waiting', this.isCodeExpired() ? `Code ${this.roomCode} expired. Click NEW CODE.` : `Room ${this.roomCode} ready! Share 6-digit code with friends.`);
+      this.setStatus(
+        'waiting',
+        this.isCodeExpired()
+          ? `Code ${this.roomCode} expired. Click NEW CODE.`
+          : `Room ${this.roomCode} ready! Share 6-digit code with friends.`
+      );
     } else {
-      this.setStatus('connected', `${snap.players.length} players ready (Online PC)`);
+      this.setStatus('connected', `${snap.players.length} players ready (Online Cloud)`);
     }
   }
 
-  private bindHostConnectionOnGuest(conn: DataConnection): void {
-    this.hostConn = conn;
+  private handleEnvelope(env: BroadcastEnvelope, source: 'cloud' | 'local'): void {
+    const msg = env.payload;
+    if (!msg || typeof msg !== 'object') return;
+    if (env.senderId === this.playerId) return;
+    if (env.targetId && env.targetId !== this.playerId) return;
 
-    conn.on('open', () => {
-      if (this.connected && this.transport === 'local') {
-        conn.close();
-        return;
-      }
-      this.transport = 'webrtc';
-      this.connected = true;
-      this.clearJoinTimer();
-      this.setStatus('connected', 'Connected to Host (Online PC)');
-      if (this.myHello) {
-        conn.send(this.myHello);
-      }
-    });
-
-    conn.on('data', (raw) => {
-      const msg = raw as MpMessage;
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'host-closed') {
+    if (msg.type === 'host-closed') {
+      if (this.role === 'guest') {
         this.triggerHostClosed(msg.message || HOST_CLOSED_DEFAULT_MSG);
+      }
+      return;
+    }
+
+    // ---- HOST HANDLING ----
+    if (this.role === 'host') {
+      if (msg.type === 'hello') {
+        if (this.isCodeExpired()) {
+          this.emitEnvelope({
+            senderId: this.playerId,
+            targetId: msg.playerId,
+            payload: {
+              type: 'error',
+              reason: 'expired',
+              message: 'Join code expired (5 min limit). Ask the host for a new code.',
+            },
+          });
+          return;
+        }
+        const snap = this.callbacks.getRosterSnapshot();
+        if (snap.started && !this.knownGuestIds.has(msg.playerId)) {
+          this.emitEnvelope({
+            senderId: this.playerId,
+            targetId: msg.playerId,
+            payload: {
+              type: 'error',
+              reason: 'started',
+              message: 'Race already started. Wait for the next round.',
+            },
+          });
+          return;
+        }
+        if (snap.players.length >= MP_MAX_PLAYERS && !this.knownGuestIds.has(msg.playerId)) {
+          this.emitEnvelope({
+            senderId: this.playerId,
+            targetId: msg.playerId,
+            payload: {
+              type: 'error',
+              reason: 'full',
+              message: `Room is full (${MP_MAX_PLAYERS}/${MP_MAX_PLAYERS}).`,
+            },
+          });
+          return;
+        }
+
+        if (source === 'cloud') {
+          this.transport = 'webrtc';
+        } else if (this.transport === 'none') {
+          this.transport = 'local';
+        }
+        this.connected = true;
+        this.knownGuestIds.add(msg.playerId);
+        this.callbacks.onMessage(msg, env.senderId);
+
+        const updated = this.callbacks.getRosterSnapshot();
+        this.emitEnvelope({
+          senderId: this.playerId,
+          payload: {
+            type: 'roster',
+            players: updated.players.map((p) => ({ ...p, isSelf: false })),
+            config: updated.config,
+            codeExpiresAt: this.codeExpiresAt,
+            started: updated.started,
+          },
+        });
+        this.setStatus(
+          'connected',
+          `${updated.players.length} players ready (${this.transport === 'webrtc' ? 'Online Cloud' : 'Local Tabs'})`
+        );
         return;
       }
-      if (msg.type === 'error') {
-        this.clearJoinTimer();
-        this.connected = false;
-        this.setStatus('error', msg.message);
-        return;
-      }
-      if (msg.type === 'roster') {
-        this.codeExpiresAt = msg.codeExpiresAt;
-        this.codeExpired = Date.now() >= msg.codeExpiresAt;
-        this.startExpiryTimer();
-        this.callbacks.onCodeUpdated(this.roomCode, this.codeExpiresAt, this.codeExpired);
-      }
+
       if (msg.type === 'leave') {
-        this.callbacks.onPlayerDisconnected(msg.playerId);
+        this.handleGuestLeft(msg.playerId);
         return;
       }
-      this.callbacks.onMessage(msg);
-    });
 
-    conn.on('close', () => {
-      if (this.role === 'guest' && this.connected && this.transport === 'webrtc') {
-        this.triggerHostClosed(HOST_CLOSED_DEFAULT_MSG);
+      if (msg.type === 'state') {
+        this.knownGuestIds.add(msg.playerId);
       }
-    });
+      this.callbacks.onMessage(msg, env.senderId);
+      return;
+    }
 
-    conn.on('error', () => {
+    // ---- GUEST HANDLING ----
+    if (msg.type === 'error') {
+      this.clearJoinTimers();
+      this.connected = false;
+      this.setStatus('error', msg.message);
+      return;
+    }
+
+    if (msg.type === 'roster') {
+      this.hostPeerIdSeen = env.senderId;
+      this.clearJoinTimers();
+      if (source === 'cloud') {
+        this.transport = 'webrtc';
+      } else if (this.transport === 'none') {
+        this.transport = 'local';
+      }
+      this.connected = true;
+      this.codeExpiresAt = msg.codeExpiresAt;
+      this.codeExpired = Date.now() >= msg.codeExpiresAt;
+      this.startExpiryTimer();
+      this.callbacks.onCodeUpdated(this.roomCode, this.codeExpiresAt, this.codeExpired);
+      this.setStatus(
+        'connected',
+        `Connected to Host (${this.transport === 'webrtc' ? 'Online Cloud' : 'Local Tabs'})`
+      );
+      this.callbacks.onMessage(msg, env.senderId);
+      return;
+    }
+
+    if (msg.type === 'start' || msg.type === 'config') {
       if (!this.connected) {
-        this.setStatus('error', 'Connection error. Check the code and host status.');
+        this.hostPeerIdSeen = env.senderId;
+        this.clearJoinTimers();
+        this.transport = source === 'cloud' ? 'webrtc' : 'local';
+        this.connected = true;
+        this.setStatus('connected', `Connected to Host (${source === 'cloud' ? 'Online Cloud' : 'Local Tabs'})`);
       }
-    });
+      this.callbacks.onMessage(msg, env.senderId);
+      return;
+    }
+
+    if (msg.type === 'leave') {
+      if (this.hostPeerIdSeen && msg.playerId === this.hostPeerIdSeen) {
+        this.triggerHostClosed(HOST_CLOSED_DEFAULT_MSG);
+        return;
+      }
+      this.callbacks.onPlayerDisconnected(msg.playerId);
+      return;
+    }
+
+    this.callbacks.onMessage(msg, env.senderId);
   }
 
-  private relayFromHost(msg: MpMessage, excludePeerId?: string): void {
-    for (const [pid, conn] of this.guestConns) {
-      if (pid === excludePeerId || !conn.open) continue;
-      try {
-        conn.send(msg);
-      } catch {
-        // ignore broken conn
+  private openCloudChannel(code: string, isHost: boolean): boolean {
+    const sb = getSupabaseClient();
+    if (!sb) return false;
+
+    this.closeRealtimeChannel();
+    const channel = sb.channel(`${CHANNEL_PREFIX}${code}`, {
+      config: {
+        broadcast: { self: false, ack: false },
+        presence: { key: this.playerId },
+      },
+    });
+    this.channel = channel;
+
+    channel.on('broadcast', { event: 'mp' }, ({ payload }) => {
+      if (!payload || typeof payload !== 'object') return;
+      this.handleEnvelope(payload as BroadcastEnvelope, 'cloud');
+    });
+
+    channel.on('presence', { event: 'leave' }, ({ key, leftPresences }) => {
+      if (this.channel !== channel) return;
+      if (isHost) {
+        if (key && key !== this.playerId) {
+          this.handleGuestLeft(key);
+        }
+      } else {
+        const metas = (leftPresences ?? []) as PresenceMeta[];
+        const hostLeft = metas.some((m) => m.role === 'host') || (this.hostPeerIdSeen && key === this.hostPeerIdSeen);
+        if (hostLeft && this.connected) {
+          this.triggerHostClosed(HOST_CLOSED_DEFAULT_MSG);
+        } else if (key && key !== this.playerId) {
+          this.callbacks.onPlayerDisconnected(key);
+        }
       }
-    }
-    if (this.bc) {
-      this.bc.postMessage({ senderId: this.playerId, payload: msg } satisfies BroadcastEnvelope);
-    }
+    });
+
+    channel.subscribe((status) => {
+      if (this.channel !== channel) return;
+
+      if (status === 'SUBSCRIBED') {
+        this.channelSubscribed = true;
+
+        if (isHost) {
+          const state = channel.presenceState() as Record<string, PresenceMeta[]>;
+          const existingHost = Object.entries(state).some(
+            ([pid, metas]) => pid !== this.playerId && metas.some((m) => m.role === 'host')
+          );
+          if (existingHost && this.hostRetries < 6) {
+            this.hostRetries += 1;
+            this.openHostWithUniqueCode();
+            return;
+          }
+          channel.track({ playerId: this.playerId, role: 'host' } satisfies PresenceMeta).catch(() => {});
+          this.transport = 'webrtc';
+          this.setStatus('waiting', `Code ${code} active for 5 min! Share with friends anywhere.`);
+          this.callbacks.onCodeUpdated(this.roomCode, this.codeExpiresAt, this.codeExpired);
+        } else {
+          channel.track({ playerId: this.playerId, role: 'guest' } satisfies PresenceMeta).catch(() => {});
+          if (this.myHello) {
+            this.emitEnvelope({ senderId: this.playerId, payload: this.myHello });
+          }
+          // One gentle retry after 2s in case host subscribed just moments later
+          this.retryTimer = window.setTimeout(() => {
+            if (!this.connected && this.role === 'guest' && this.myHello) {
+              this.emitEnvelope({ senderId: this.playerId, payload: this.myHello });
+            }
+          }, 2000);
+        }
+        return;
+      }
+
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        this.channelSubscribed = false;
+        if (!this.connected) {
+          if (isHost) {
+            this.setStatus('waiting', `Code ${code} ready (Local Tab Mode — cloud unreachable).`);
+          } else {
+            this.clearJoinTimers();
+            this.setStatus('error', 'Could not reach Supabase Realtime. Check your internet connection.');
+          }
+        }
+      }
+    });
+
+    return true;
   }
 
   public hostRoom(hello: Omit<MpHelloMsg, 'type' | 'role' | 'playerId'>): string {
@@ -568,7 +567,7 @@ export class MultiplayerClient {
   }
 
   private openHostWithUniqueCode(): string {
-    this.closePeer();
+    this.closeRealtimeChannel();
     const code = generateRoomCode(this.usedCodes);
     this.usedCodes.add(code);
     this.roomCode = code;
@@ -580,41 +579,8 @@ export class MultiplayerClient {
     this.setStatus('creating', `Generating unique code ${code}...`);
     this.openLocalChannel(code);
 
-    const hostPeerId = `${PEER_PREFIX}${code}`;
-    try {
-      const peer = new Peer(hostPeerId, {
-        config: { iceServers: ICE_SERVERS },
-      });
-      this.peer = peer;
-
-      peer.on('open', () => {
-        this.peerReady = true;
-        if (this.role !== 'host') return;
-        this.setStatus('waiting', `Code ${code} active for 5 min! Share with friends.`);
-        this.callbacks.onCodeUpdated(this.roomCode, this.codeExpiresAt, this.codeExpired);
-      });
-
-      peer.on('connection', (conn) => {
-        this.bindGuestConnectionOnHost(conn);
-      });
-
-      peer.on('error', (err) => {
-        const type = (err as { type?: string })?.type ?? '';
-        if (type === 'unavailable-id' && this.hostRetries < 6) {
-          // Globally taken by another PC — auto-regenerate a unique 6-digit code!
-          this.hostRetries += 1;
-          this.openHostWithUniqueCode();
-          return;
-        }
-        if (this.connected) return;
-        if (type === 'unavailable-id') {
-          this.setStatus('error', 'Could not reserve a unique code. Click CREATE ROOM again.');
-        } else {
-          // Local BroadcastChannel remains active even if cloud signaling is blocked/offline
-          this.setStatus('waiting', `Code ${code} ready (Local Tab Mode — signaling unreachable).`);
-        }
-      });
-    } catch {
+    const startedCloud = this.openCloudChannel(code, true);
+    if (!startedCloud) {
       this.setStatus('waiting', `Code ${code} ready (Local Tab Mode).`);
     }
 
@@ -622,9 +588,14 @@ export class MultiplayerClient {
   }
 
   public joinRoom(code: string, hello: Omit<MpHelloMsg, 'type' | 'role' | 'playerId'>): void {
+    const clean = normalizeRoomCode(code);
+    if (this.role === 'host' && this.roomCode && clean === this.roomCode) {
+      // Keep the host's active room & connected friends untouched!
+      this.setStatus('error', `You are hosting room ${this.roomCode}. You cannot join your own code.`);
+      return;
+    }
     this.disconnect(false);
     this.hostClosedNotified = false;
-    const clean = normalizeRoomCode(code);
     if (clean.length !== 6) {
       this.setStatus('error', 'Enter a valid 6-digit numeric code.');
       return;
@@ -638,59 +609,30 @@ export class MultiplayerClient {
     this.setStatus('joining', `Connecting to room ${clean}...`);
     this.openLocalChannel(clean);
 
-    // Ping same-browser tabs first for instant local testing
+    // Ping same-browser tabs immediately for instant local testing
     if (this.bc) {
-      this.bc.postMessage({ senderId: this.playerId, payload: this.myHello } satisfies BroadcastEnvelope);
-    }
-
-    this.joinTimer = window.setTimeout(() => {
-      if (this.connected || this.role !== 'guest') return;
       try {
-        const peer = new Peer({
-          config: { iceServers: ICE_SERVERS },
-        });
-        this.peer = peer;
-
-        peer.on('open', () => {
-          this.peerReady = true;
-          if (this.connected || this.role !== 'guest') return;
-          const conn = peer.connect(`${PEER_PREFIX}${clean}`, { reliable: true });
-          this.bindHostConnectionOnGuest(conn);
-
-          this.joinTimer = window.setTimeout(() => {
-            if (!this.connected && this.role === 'guest') {
-              this.setStatus('error', `Room ${clean} not found or expired. Check the 6-digit code.`);
-            }
-          }, 12000);
-        });
-
-        peer.on('error', () => {
-          if (!this.connected && this.role === 'guest') {
-            this.setStatus('error', `Room ${clean} not found or expired. Ensure Host is open.`);
-          }
-        });
-      } catch {
-        this.setStatus('error', 'Could not initialize network connection.');
-      }
-    }, 220);
-  }
-
-  public send(msg: MpMessage): void {
-    if (this.role === 'host') {
-      this.relayFromHost(msg);
-      return;
-    }
-    if (this.transport === 'webrtc' && this.hostConn && this.hostConn.open) {
-      try {
-        this.hostConn.send(msg);
+        this.bc.postMessage({ senderId: this.playerId, payload: this.myHello } satisfies BroadcastEnvelope);
       } catch {
         // ignore
       }
-      return;
     }
-    if (this.bc && (this.transport === 'local' || !this.connected)) {
-      this.bc.postMessage({ senderId: this.playerId, payload: msg } satisfies BroadcastEnvelope);
-    }
+
+    const startedCloud = this.openCloudChannel(clean, false);
+    this.joinTimer = window.setTimeout(() => {
+      if (!this.connected && this.role === 'guest') {
+        this.setStatus(
+          'error',
+          startedCloud
+            ? `Room ${clean} not found or expired. Make sure your friend has created the room.`
+            : 'Online cloud unavailable. Only same-browser tabs can connect right now.'
+        );
+      }
+    }, 10000);
+  }
+
+  public send(msg: MpMessage): void {
+    this.emitEnvelope({ senderId: this.playerId, payload: msg });
   }
 
   public closeRoomByHost(message = HOST_CLOSED_DEFAULT_MSG, onDone?: () => void): void {
@@ -700,13 +642,12 @@ export class MultiplayerClient {
     }
     if (this.role === 'host') {
       const payload: MpHostClosedMsg = { type: 'host-closed', message };
-      this.relayFromHost(payload);
-      // Give WebRTC data channels a brief moment to flush the close notice before destroying sockets
+      this.emitEnvelope({ senderId: this.playerId, payload });
       this.closingTimer = window.setTimeout(() => {
         this.closingTimer = null;
         this.disconnect(false);
         onDone?.();
-      }, 150);
+      }, 160);
       return;
     }
     this.disconnect(true);
@@ -714,13 +655,16 @@ export class MultiplayerClient {
   }
 
   public isPeerReady(): boolean {
-    return this.peerReady;
+    return this.channelSubscribed;
   }
 
   public disconnect(notifyPeer = false): void {
     if (notifyPeer && this.role === 'guest' && this.connected) {
       try {
-        this.send({ type: 'leave', playerId: this.playerId });
+        this.emitEnvelope({
+          senderId: this.playerId,
+          payload: { type: 'leave', playerId: this.playerId },
+        });
       } catch {
         // Ignore send errors during teardown
       }
@@ -730,10 +674,12 @@ export class MultiplayerClient {
       this.closingTimer = null;
     }
     this.detachBeforeUnload();
-    this.clearJoinTimer();
+    this.clearJoinTimers();
     this.stopExpiryTimer();
-    this.closePeer();
+    this.closeRealtimeChannel();
     this.closeLocalChannel();
+    this.knownGuestIds.clear();
+    this.hostPeerIdSeen = null;
     this.connected = false;
     this.transport = 'none';
     this.role = null;
