@@ -12,8 +12,12 @@ import {
   CARS,
   getCarById,
   getCarTierMultiplier,
+  getChanceOrdinal,
   getDerivedStats,
+  getReviveLifeCost,
   getUpgradeCost,
+  HEART_DISTANCE_STEP_M,
+  HEART_PRICE,
   LANE_CENTERS,
   MP_MAX_PLAYERS,
   ONLINE_TARGET_DISTANCE_M,
@@ -126,6 +130,10 @@ export class GameEngine {
   // Scoring & Run stats
   private score = 0;
   private cashEarned = 0;
+  private totalRunCash = 0;
+  private lastCreditedCash = 0;
+  private lastCreditedNearMisses = 0;
+  private heartsEarnedRun = 0;
   private distanceM = 0;
   private nearMisses = 0;
   private combo = 0;
@@ -139,7 +147,7 @@ export class GameEngine {
   private countdownTimer = 0;
   private lastCountdownInt = 0;
   private crashReason = '';
-  private reviveUsed = false;
+  private revivesUsed = 0;
   private isNewBest = false;
   private elapsedRun = 0;
   private lastBiome: 'valley' | 'jungle' = 'valley';
@@ -1446,8 +1454,24 @@ export class GameEngine {
     this.isWrongWay = false;
     this.cameraShake = 0;
     this.lastTime = performance.now();
+    this.persist();
     this.updateCameraVisibility();
     this.emitHud();
+  }
+
+  public buyHeart(): boolean {
+    this.audio.unlock();
+    if (this.save.cash < HEART_PRICE) {
+      this.audio.playUiClick(240);
+      return false;
+    }
+    this.save.cash -= HEART_PRICE;
+    this.save.lives += 1;
+    this.audio.playUpgrade();
+    this.persist();
+    this.emitHud();
+    this.emitCallout('♥ +1 LIFE!', `-$${HEART_PRICE}`, 'checkpoint');
+    return true;
   }
 
   public selectOrBuyCar(carId: string): boolean {
@@ -1563,6 +1587,10 @@ export class GameEngine {
     this.hornCooldown = 0;
     this.score = 0;
     this.cashEarned = 0;
+    this.totalRunCash = 0;
+    this.lastCreditedCash = 0;
+    this.lastCreditedNearMisses = 0;
+    this.heartsEarnedRun = 0;
     this.distanceM = 0;
     this.nearMisses = 0;
     this.combo = 0;
@@ -1574,7 +1602,7 @@ export class GameEngine {
     this.checkpointZ = -420;
     this.checkpointsHit = 0;
     this.crashReason = '';
-    this.reviveUsed = false;
+    this.revivesUsed = 0;
     this.isNewBest = false;
     this.elapsedRun = 0;
     this.bumpCooldown = 0;
@@ -1610,14 +1638,40 @@ export class GameEngine {
     this.emitHud();
   }
 
-  // Rewarded ad hook ready for CrazyGames SDK v3 in Phase 2
-  public reviveAfterCrash(): void {
-    if (this.phase !== 'gameover' || this.reviveUsed) return;
+  public reviveWithLife(): boolean {
+    if (this.phase !== 'gameover' || this.mpActive || this.onlineActive || this.save.gameMode !== 'endless') {
+      return false;
+    }
     this.audio.unlock();
+    const cost = getReviveLifeCost(this.revivesUsed);
+    if (this.save.lives < cost) {
+      this.audio.playUiClick(240);
+      return false;
+    }
+    this.save.lives -= cost;
+    this.persist();
+    this.performRevive(`-${cost} ${cost === 1 ? 'LIFE' : 'LIVES'}`);
+    return true;
+  }
+
+  public reviveByAd(): void {
+    if (this.phase !== 'gameover' || this.mpActive || this.onlineActive) return;
+    if (this.save.gameMode !== 'endless' && this.revivesUsed > 0) return;
+    this.audio.unlock();
+    this.performRevive('AD REVIVE');
+  }
+
+  // Legacy alias kept for compatibility
+  public reviveAfterCrash(): void {
+    this.reviveByAd();
+  }
+
+  private performRevive(label: string): void {
     this.blurActiveButton();
     this.clearInputs();
-    this.reviveUsed = true;
-    this.traffic.clearAroundPlayer(38);
+    const chanceText = `${getChanceOrdinal(this.revivesUsed)} CHANCE`;
+    this.revivesUsed += 1;
+    this.traffic.clearAroundPlayer(42);
     this.speedMps = 28;
     this.playerVx = 0;
     this.steerAngle = 0;
@@ -1630,6 +1684,7 @@ export class GameEngine {
     this.lastTime = performance.now();
     this.cameraShake = 0.25;
     this.audio.playCountdown(true);
+    this.emitCallout(chanceText, label, 'yield');
     this.updateCameraVisibility();
     this.emitHud();
   }
@@ -1638,6 +1693,7 @@ export class GameEngine {
     if (this.phase !== 'playing' && this.phase !== 'countdown') return;
     this.clearInputs();
     this.phase = 'paused';
+    this.persist();
     this.emitHud();
   }
 
@@ -1658,11 +1714,13 @@ export class GameEngine {
     this.phase = 'gameover';
     this.cameraShake = 1.1;
 
-    // Bonus conversion of score into cash (generous so upgrades feel fast!)
+    // Bonus conversion of score into cash (delta-tracked so reviving never duplicates payouts)
     const scoreCash = Math.floor(this.score * 0.08);
     const totalRunCash = this.cashEarned + scoreCash;
-    this.cashEarned = totalRunCash;
-    this.save.cash += totalRunCash;
+    const cashDelta = Math.max(0, totalRunCash - this.lastCreditedCash);
+    this.totalRunCash = totalRunCash;
+    this.lastCreditedCash += cashDelta;
+    this.save.cash += cashDelta;
 
     if (this.score > this.save.bestScore) {
       this.save.bestScore = Math.floor(this.score);
@@ -1674,7 +1732,9 @@ export class GameEngine {
     if (this.bestComboRun > this.save.bestCombo) {
       this.save.bestCombo = this.bestComboRun;
     }
-    this.save.totalNearMisses += this.nearMisses;
+    const nearDelta = Math.max(0, this.nearMisses - this.lastCreditedNearMisses);
+    this.save.totalNearMisses += nearDelta;
+    this.lastCreditedNearMisses += nearDelta;
     this.persist();
     this.emitHud();
   }
@@ -2058,6 +2118,24 @@ export class GameEngine {
     this.distanceM += distStep;
     this.score += distStep * (speedKmh > 120 ? 1.5 : 0.75);
 
+    // Endless Heart / Life system: +1 heart for every 5 km driven
+    if (!this.mpActive && !this.onlineActive && this.save.gameMode === 'endless') {
+      this.save.lifeProgressM += distStep;
+      if (this.save.lifeProgressM >= HEART_DISTANCE_STEP_M) {
+        const gained = Math.floor(this.save.lifeProgressM / HEART_DISTANCE_STEP_M);
+        this.save.lifeProgressM -= gained * HEART_DISTANCE_STEP_M;
+        this.save.lives += gained;
+        this.heartsEarnedRun += gained;
+        this.persist();
+        this.audio.playCheckpoint();
+        this.emitCallout(
+          gained === 1 ? '♥ +1 LIFE!' : `♥ +${gained} LIVES!`,
+          '5 KM DRIVING BONUS',
+          'checkpoint'
+        );
+      }
+    }
+
     // Wrong-way bonus (Two-way mode, left 2 lanes)
     this.isWrongWay = this.save.trafficMode === 'twoway' && this.playerX < -0.15 && speedKmh > 75;
     if (this.isWrongWay) {
@@ -2253,8 +2331,8 @@ export class GameEngine {
           continue;
         }
 
-        if ((!this.mpActive && !this.onlineActive && this.save.gameMode === 'cruise') || speedKmh <= 150) {
-          // Safe forgiving bump in Free Cruise mode or at/below 150 km/h — never game over!
+        if (speedKmh <= 150) {
+          // Safe forgiving bump at/below 150 km/h — never game over!
           const push = Math.sign(this.playerX - t.x) || (this.playerX > 0 ? -1 : 1);
           const overlapX = pHalfW + tHalfW - dx;
           this.playerX += push * Math.min(0.65, overlapX + 0.08);
@@ -2776,7 +2854,7 @@ export class GameEngine {
       gear,
       score: Math.floor(this.score),
       bestScore: this.save.bestScore,
-      cashEarned: this.cashEarned,
+      cashEarned: this.phase === 'gameover' ? this.totalRunCash : this.cashEarned,
       totalCash: this.save.cash,
       distanceM: Math.floor(this.distanceM),
       nearMisses: this.nearMisses,
@@ -2804,7 +2882,13 @@ export class GameEngine {
       wipersOn: this.save.theme === 'night' && this.save.wipersAuto,
       speedRatio: THREE.MathUtils.clamp(speedKmh / Math.max(100, stats.topSpeedKmh), 0, 1.25),
       crashReason: this.crashReason,
-      reviveUsed: this.reviveUsed,
+      reviveUsed: this.revivesUsed > 0,
+      revivesUsed: this.revivesUsed,
+      lives: this.save.lives,
+      lifeProgressM: Math.floor(this.save.lifeProgressM),
+      heartsEarnedRun: this.heartsEarnedRun,
+      nextReviveCost: getReviveLifeCost(this.revivesUsed),
+      nextChanceOrdinal: getChanceOrdinal(this.revivesUsed),
       isNewBest: this.isNewBest,
       selectedCarName: carSpec.name,
       playerName: this.getPlayerName(),

@@ -1,7 +1,7 @@
 export type EnvironmentTheme = 'day' | 'sunset' | 'night';
 export type CameraMode = 'cockpit' | 'hood' | 'chase';
 export type TrafficMode = 'oneway' | 'twoway';
-export type GameMode = 'endless' | 'timeattack' | 'cruise';
+export type GameMode = 'endless' | 'timeattack';
 export type GamePhase = 'menu' | 'garage' | 'multiplayer' | 'online' | 'countdown' | 'playing' | 'paused' | 'gameover';
 export type MpMatchMode = 'timer' | 'distance' | 'infinity';
 export type MpRole = 'host' | 'guest';
@@ -11,6 +11,32 @@ export const ONLINE_TARGET_DISTANCE_M = 20000;
 export const ONLINE_MAX_PLAYERS = 10;
 export const MP_MAX_PLAYERS = 10;
 export const MP_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+export const HEART_PRICE = 500;
+export const HEART_DISTANCE_STEP_M = 5000; // 5 km per heart
+
+/**
+ * Escalating life cost per revive within a single Endless run:
+ * 2nd chance (revivesUsed = 0) -> 1 life
+ * 3rd chance (revivesUsed = 1) -> 3 lives
+ * 4th chance (revivesUsed = 2) -> 6 lives
+ * 5th chance (revivesUsed = 3) -> 9 lives
+ * Continues in multiples of 3 (revivesUsed * 3).
+ */
+export function getReviveLifeCost(revivesUsed: number): number {
+  if (revivesUsed <= 0) return 1;
+  return revivesUsed * 3;
+}
+
+export function getChanceOrdinal(revivesUsed: number): string {
+  const chanceNum = Math.max(0, revivesUsed) + 2;
+  const mod100 = chanceNum % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${chanceNum}TH`;
+  const mod10 = chanceNum % 10;
+  if (mod10 === 1) return `${chanceNum}ST`;
+  if (mod10 === 2) return `${chanceNum}ND`;
+  if (mod10 === 3) return `${chanceNum}RD`;
+  return `${chanceNum}TH`;
+}
 
 export interface MpPlayerState {
   id: string;
@@ -152,6 +178,8 @@ export interface PaintOption {
 
 export interface SaveData {
   cash: number;
+  lives: number;
+  lifeProgressM: number;
   bestScore: number;
   bestDistanceM: number;
   bestCombo: number;
@@ -215,6 +243,12 @@ export interface HudSnapshot {
   speedRatio: number;       // 0..1
   crashReason: string;
   reviveUsed: boolean;
+  revivesUsed: number;
+  lives: number;
+  lifeProgressM: number;
+  heartsEarnedRun: number;
+  nextReviveCost: number;
+  nextChanceOrdinal: string;
   isNewBest: boolean;
   selectedCarName: string;
   playerName: string;

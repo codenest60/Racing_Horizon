@@ -21,6 +21,8 @@ function createDefaultPaints(): Record<string, string> {
 export function createDefaultSave(): SaveData {
   return {
     cash: 600,
+    lives: 0,
+    lifeProgressM: 0,
     bestScore: 0,
     bestDistanceM: 0,
     bestCombo: 0,
@@ -49,6 +51,9 @@ export function loadSave(): SaveData {
     return {
       ...fallback,
       ...parsed,
+      gameMode: parsed.gameMode === 'timeattack' ? 'timeattack' : 'endless',
+      lives: typeof parsed.lives === 'number' && Number.isFinite(parsed.lives) ? Math.max(0, Math.floor(parsed.lives)) : fallback.lives,
+      lifeProgressM: typeof parsed.lifeProgressM === 'number' && Number.isFinite(parsed.lifeProgressM) ? Math.max(0, parsed.lifeProgressM) : fallback.lifeProgressM,
       ownedCars: Array.isArray(parsed.ownedCars) && parsed.ownedCars.length > 0 ? parsed.ownedCars : fallback.ownedCars,
       unlockedPaints: Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0 ? parsed.unlockedPaints : fallback.unlockedPaints,
       upgrades: { ...fallback.upgrades, ...(parsed.upgrades ?? {}) },

@@ -38,6 +38,10 @@
               <span class="name-label">PLAYER NAME</span>
               <input id="menu-player-name" type="text" maxlength="16" placeholder="YOUR NAME" autocomplete="off" />
             </label>
+            <div class="wallet-pill heart-pill" title="Endless Mode Lives (+1 every 5 km)">
+              <span class="heart-icon">♥</span>
+              <span id="menu-lives">0</span>
+            </div>
             <div class="wallet-pill">
               <span class="cash-icon">$</span>
               <span id="menu-cash">0</span>
@@ -63,7 +67,6 @@
               <div class="segmented" id="menu-mode-group">
                 <button data-mode="endless" class="seg-btn active">Endless</button>
                 <button data-mode="timeattack" class="seg-btn">Time Attack</button>
-                <button data-mode="cruise" class="seg-btn">Free Cruise</button>
               </div>
             </div>
 
@@ -104,13 +107,34 @@
         <div class="garage-topbar">
           <button id="btn-garage-back" class="btn btn-ghost">← BACK</button>
           <h2>GARAGE & TUNING</h2>
-          <div class="wallet-pill">
-            <span class="cash-icon">$</span>
-            <span id="garage-cash">0</span>
+          <div class="garage-topbar-right">
+            <div class="wallet-pill heart-pill" title="Endless Mode Lives (+1 every 5 km)">
+              <span class="heart-icon">♥</span>
+              <span id="garage-lives">0</span>
+            </div>
+            <div class="wallet-pill">
+              <span class="cash-icon">$</span>
+              <span id="garage-cash">0</span>
+            </div>
           </div>
         </div>
 
         <div class="garage-side glass-panel">
+          <div class="garage-section life-shop-card">
+            <div class="life-shop-head">
+              <span class="label">LIVES • ENDLESS REVIVE</span>
+              <span class="life-shop-count"><span class="heart-icon">♥</span> <b id="garage-lives-count">0</b></span>
+            </div>
+            <div class="life-progress-row">
+              <div class="life-progress-track"><div id="garage-life-progress-fill" class="life-progress-fill"></div></div>
+              <small id="garage-life-progress-text">0.00 / 5.00 km</small>
+            </div>
+            <div class="life-shop-buy">
+              <small class="life-shop-note">Earn +1 ♥ every 5 km driving</small>
+              <button id="btn-buy-heart" class="heart-buy-btn">BUY +1 ♥ ($500)</button>
+            </div>
+          </div>
+
           <div class="garage-section">
             <span class="label">SELECT CAR</span>
             <div id="car-list" class="car-list"></div>
@@ -277,6 +301,11 @@
             <div class="hud-card">
               <span class="hud-label">DIST</span>
               <span id="hud-dist" class="hud-value">0m</span>
+            </div>
+            <div class="hud-card life-card" id="hud-life-card" title="Lives (+1 ♥ every 5 km)">
+              <span class="hud-label">LIFE</span>
+              <span class="hud-value"><span class="heart-icon">♥</span> <span id="hud-lives">0</span></span>
+              <div class="life-hud-track"><div id="hud-life-fill" class="life-hud-fill"></div></div>
             </div>
             <div class="hud-card" id="hud-timer-card" style="display: none;">
               <span class="hud-label">TIME</span>
@@ -451,7 +480,7 @@
                 <li><strong>Near Miss:</strong> Pass close at 80+ km/h for combo &amp; NOS refill</li>
                 <li><strong>Insane Cut:</strong> Super-close pass, oncoming lane, or 210+ km/h</li>
                 <li><strong>Wrong Way:</strong> Drive left lanes in Two-Way mode for <strong>2.5x</strong> bonus</li>
-                <li><strong>Endless / Time Attack / Free Cruise:</strong> Solo highway runs</li>
+                <li><strong>Endless / Time Attack:</strong> Solo highway runs</li>
                 <li><strong>Play Online:</strong> 20 KM race (start with 2+ players or auto at 10/10)</li>
               </ul>
             </div>
@@ -468,17 +497,44 @@
             </div>
 
             <div class="manual-section">
-              <h3>🔧 GARAGE &amp; AD REWARDS</h3>
+              <h3>🔧 GARAGE, LIVES &amp; AD REWARDS</h3>
               <ul class="manual-list">
-                <li>Unlock new cars with cash <strong>OR</strong> click <strong>▶ AD</strong> to watch a short rewarded ad</li>
-                <li>Upgrade <strong>Engine</strong>, <strong>Handling</strong>, <strong>Brakes</strong>, and <strong>Nitro</strong> (LV 1–5)</li>
-                <li>No cash? Click <strong>▶ AD</strong> next to any upgrade to level it up for free</li>
-                <li>Customize car paint to stand out in multiplayer races</li>
+                <li><strong>Life System (Endless):</strong> Earn <strong>+1 ♥</strong> every <strong>5 km</strong> driven, or buy <strong>1 ♥ for $500</strong> in the Garage</li>
+                <li><strong>Revive Cost:</strong> 2nd chance = <strong>1 ♥</strong>, 3rd = <strong>3 ♥</strong>, 4th = <strong>6 ♥</strong>, 5th = <strong>9 ♥</strong> (multiples of 3)</li>
+                <li>When crashed in Endless, use <strong>♥ Lives</strong> <em>or</em> watch a short <strong>▶ AD</strong> to keep playing</li>
+                <li>Unlock cars &amp; upgrade stats with cash or <strong>▶ AD</strong> in the Garage</li>
               </ul>
             </div>
           </div>
 
           <button id="btn-manual-ok" class="btn btn-primary full-width">GOT IT — LET'S RACE!</button>
+        </div>
+      </section>
+
+      <!-- CAR PURCHASE CONFIRMATION MODAL -->
+      <section id="car-buy-modal" class="overlay center-modal hidden">
+        <div class="modal-card glass-panel car-buy-card">
+          <span class="go-badge buy-badge">CONFIRM PURCHASE</span>
+          <h2 id="car-buy-name">CAR NAME</h2>
+          <p id="car-buy-desc" class="car-buy-desc">Tagline • 0 km/h</p>
+          <div class="car-buy-summary">
+            <div class="car-buy-row">
+              <span>PRICE</span>
+              <b id="car-buy-price" class="gold-text">$0</b>
+            </div>
+            <div class="car-buy-row">
+              <span>YOUR CASH</span>
+              <b id="car-buy-cash">$0</b>
+            </div>
+            <div class="car-buy-row total">
+              <span>AFTER BUY</span>
+              <b id="car-buy-after">$0</b>
+            </div>
+          </div>
+          <div class="modal-split">
+            <button id="btn-car-buy-cancel" class="btn btn-ghost">CANCEL</button>
+            <button id="btn-car-buy-confirm" class="btn btn-buy-confirm">CONFIRM BUY</button>
+          </div>
         </div>
       </section>
 
@@ -530,10 +586,25 @@
             <div class="stat-box cash"><span>EARNED</span><b id="go-cash">+$0</b></div>
           </div>
 
+          <div id="go-life-bar" class="go-life-bar hidden">
+            <span><span class="heart-icon">♥</span> <b id="go-lives-count">0</b> LIVES</span>
+            <small id="go-life-progress">0.00 / 5.00 km to next ♥</small>
+          </div>
+
           <div class="modal-actions">
             <button id="btn-online-again" class="btn btn-online full-width hidden">↻ PLAY ONLINE AGAIN</button>
             <button id="btn-mp-rematch" class="btn btn-accent full-width hidden">↻ REMATCH</button>
-            <button id="btn-revive" class="btn btn-accent full-width">▶ SECOND CHANCE (REVIVE)</button>
+            <div id="go-endless-revive-row" class="modal-split hidden">
+              <button id="btn-revive-life" class="btn btn-heart">
+                <span id="revive-life-title">♥ 2ND CHANCE</span>
+                <small id="revive-life-sub">USE 1 LIFE</small>
+              </button>
+              <button id="btn-revive-ad" class="btn btn-ad-revive">
+                <span id="revive-ad-title">▶ WATCH AD</span>
+                <small id="revive-ad-sub">FREE 2ND CHANCE</small>
+              </button>
+            </div>
+            <button id="btn-revive" class="btn btn-accent full-width">▶ SECOND CHANCE (WATCH AD)</button>
             <button id="btn-retry" class="btn btn-primary full-width">RACE AGAIN (R)</button>
             <div class="modal-split">
               <button id="btn-go-garage" class="btn btn-secondary">GARAGE</button>

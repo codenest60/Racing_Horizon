@@ -232,6 +232,161 @@ html, body, #app, #canvas-root {
   color: var(--gold);
   font-weight: 900;
 }
+.heart-pill {
+  border-color: rgba(244, 63, 94, 0.55);
+  box-shadow: 0 6px 18px rgba(244, 63, 94, 0.18);
+}
+.heart-icon {
+  color: #fb7185;
+  font-weight: 900;
+  text-shadow: 0 0 10px rgba(244, 63, 94, 0.55);
+}
+.garage-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ==================== GARAGE HEART SHOP ==================== */
+.life-shop-card {
+  background: linear-gradient(135deg, rgba(136, 19, 55, 0.28), rgba(15, 23, 42, 0.65));
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.life-shop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.life-shop-head .label {
+  margin-bottom: 0;
+  color: #fda4af;
+}
+.life-shop-count {
+  font-size: 1rem;
+  font-weight: 900;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.life-progress-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.life-progress-row small {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.life-progress-track,
+.life-hud-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.life-progress-fill,
+.life-hud-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #f43f5e, #fb7185, #fda4af);
+  transition: width 0.18s ease;
+}
+.life-shop-buy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.life-shop-note {
+  font-size: 0.66rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+.heart-buy-btn {
+  border: 1px solid rgba(251, 113, 133, 0.65);
+  background: linear-gradient(135deg, #e11d48, #be123c);
+  color: #fff;
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.35);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.heart-buy-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+.heart-buy-btn:disabled {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--muted);
+  box-shadow: none;
+  cursor: default;
+}
+
+/* ==================== HUD & GAME OVER HEARTS ==================== */
+.life-card {
+  border-color: rgba(251, 113, 133, 0.42);
+}
+.life-card .hud-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #ffe4e6;
+}
+.life-hud-track {
+  height: 3px;
+  margin-top: 3px;
+}
+.go-life-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(136, 19, 55, 0.25);
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #ffe4e6;
+}
+.go-life-bar small {
+  font-size: 0.66rem;
+  color: #cbd5e1;
+  font-weight: 700;
+}
+.btn-heart {
+  background: linear-gradient(135deg, #f43f5e, #be123c);
+  box-shadow: 0 10px 24px rgba(225, 29, 72, 0.38);
+}
+.btn-heart:disabled {
+  background: rgba(100, 116, 139, 0.25);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: var(--muted);
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+  filter: none;
+}
+.btn-ad-revive {
+  background: linear-gradient(135deg, #9333ea, #2563eb);
+  box-shadow: 0 10px 24px rgba(147, 51, 234, 0.34);
+}
 
 /* ==================== MAIN MENU ==================== */
 #menu-overlay {
@@ -414,7 +569,7 @@ html, body, #app, #canvas-root {
 }
 
 .garage-side {
-  width: min(370px, 100%);
+  width: min(404px, 100%);
   border-radius: 16px;
   padding: 16px;
   display: flex;
@@ -434,6 +589,51 @@ html, body, #app, #canvas-root {
   grid-template-columns: 1fr auto;
   gap: 6px;
   align-items: stretch;
+}
+.car-item-row.owned-row {
+  grid-template-columns: 1fr;
+}
+.car-item-actions {
+  display: flex;
+  gap: 5px;
+  align-items: stretch;
+}
+.car-buy-btn {
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  background: linear-gradient(135deg, #facc15, #eab308);
+  color: #0f172a;
+  border-radius: 8px;
+  padding: 5px 10px;
+  min-width: 68px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1.05;
+  box-shadow: 0 4px 12px rgba(234, 179, 8, 0.25);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.car-buy-btn b {
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+.car-buy-btn small {
+  font-size: 0.62rem;
+  font-weight: 800;
+  opacity: 0.9;
+}
+.car-buy-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+.car-buy-btn.unaffordable {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(250, 204, 21, 0.28);
+  color: #fde047;
+  box-shadow: none;
 }
 .car-item {
   display: flex;
@@ -1633,6 +1833,69 @@ html, body, #app, #canvas-root {
   font-family: monospace;
   font-size: 0.72rem;
   font-weight: 800;
+}
+
+.car-buy-card {
+  border: 1px solid rgba(250, 204, 21, 0.45);
+}
+.buy-badge {
+  background: rgba(234, 179, 8, 0.22);
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #fef08a;
+}
+.car-buy-desc {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-top: -8px;
+  margin-bottom: 14px;
+  font-weight: 700;
+}
+.car-buy-summary {
+  background: rgba(2, 6, 23, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.car-buy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+.car-buy-row b {
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+.car-buy-row b.gold-text {
+  color: var(--gold);
+}
+.car-buy-row b.insufficient {
+  color: #f87171;
+  font-size: 0.74rem;
+}
+.car-buy-row.total {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 7px;
+}
+.btn-buy-confirm {
+  background: linear-gradient(135deg, #facc15, #eab308);
+  color: #0f172a;
+  box-shadow: 0 10px 24px rgba(234, 179, 8, 0.35);
+}
+.btn-buy-confirm:disabled {
+  background: rgba(100, 116, 139, 0.28);
+  color: var(--muted);
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+  filter: none;
 }
 
 .ad-modal-card {

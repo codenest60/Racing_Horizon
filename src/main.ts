@@ -9,6 +9,8 @@ import {
   CARS,
   getCarTierMultiplier,
   getUpgradeCost,
+  HEART_DISTANCE_STEP_M,
+  HEART_PRICE,
   MP_MAX_PLAYERS,
   PAINTS,
   type CarUpgradeLevels,
@@ -33,10 +35,40 @@ const gameoverOverlay = $('gameover-overlay');
 const hostClosedModal = $('host-closed-modal');
 const manualOverlay = $('manual-overlay');
 const adOverlay = $('ad-overlay');
+const carBuyModal = $('car-buy-modal');
 const mpMinimapWrap = $('mp-minimap-wrap');
 
 let adTimerId: number | null = null;
 let adPendingReward: (() => void) | null = null;
+let pendingBuyCarId: string | null = null;
+
+function closeCarBuyModal(): void {
+  pendingBuyCarId = null;
+  carBuyModal.classList.add('hidden');
+}
+
+function openCarBuyModal(carId: string): void {
+  const car = CARS.find((c) => c.id === carId);
+  if (!car || engine.save.ownedCars.includes(car.id)) return;
+  pendingBuyCarId = car.id;
+  const cash = engine.save.cash;
+  const after = cash - car.price;
+  const canAfford = after >= 0;
+
+  $('car-buy-name').textContent = car.name;
+  $('car-buy-desc').textContent = `${car.tagline} • ${car.baseSpeedKmh} km/h`;
+  $('car-buy-price').textContent = `$${car.price.toLocaleString()}`;
+  $('car-buy-cash').textContent = `$${cash.toLocaleString()}`;
+  const afterEl = $('car-buy-after');
+  afterEl.textContent = canAfford ? `$${after.toLocaleString()}` : `NEED $${Math.abs(after).toLocaleString()} MORE`;
+  afterEl.classList.toggle('insufficient', !canAfford);
+
+  const confirmBtn = $('btn-car-buy-confirm') as HTMLButtonElement;
+  confirmBtn.disabled = !canAfford;
+  confirmBtn.textContent = canAfford ? 'CONFIRM BUY' : 'NOT ENOUGH CASH';
+
+  carBuyModal.classList.remove('hidden');
+}
 
 function closeAdOverlay(): void {
   if (adTimerId !== null) {
@@ -131,6 +163,14 @@ function updateSegmentActive(containerId: string, attr: string, activeValue: str
 function renderGarage(): void {
   const save = engine.save;
   $('garage-cash').textContent = save.cash.toLocaleString();
+  $('garage-lives').textContent = save.lives.toLocaleString();
+  $('garage-lives-count').textContent = save.lives.toLocaleString();
+  const lifePct = Math.min(100, (save.lifeProgressM / HEART_DISTANCE_STEP_M) * 100);
+  $('garage-life-progress-fill').style.width = `${lifePct.toFixed(1)}%`;
+  $('garage-life-progress-text').textContent = `${(save.lifeProgressM / 1000).toFixed(2)} / ${(HEART_DISTANCE_STEP_M / 1000).toFixed(2)} km`;
+  const buyHeartBtn = $('btn-buy-heart') as HTMLButtonElement;
+  buyHeartBtn.disabled = save.cash < HEART_PRICE;
+  buyHeartBtn.textContent = `BUY +1 ♥ ($${HEART_PRICE.toLocaleString()})`;
 
   // Cars list
   const carList = $('car-list');
@@ -139,24 +179,45 @@ function renderGarage(): void {
     const owned = save.ownedCars.includes(car.id);
     const selected = save.selectedCarId === car.id;
     const row = document.createElement('div');
-    row.className = 'car-item-row';
+    row.className = owned ? 'car-item-row owned-row' : 'car-item-row';
 
     const item = document.createElement('button');
     item.className = `car-item${selected ? ' selected' : ''}`;
-    item.innerHTML = `
-      <div>
-        <strong>${car.name}</strong>
-        <small>${car.tagline} • ${car.baseSpeedKmh} km/h</small>
-      </div>
-      <span class="car-price${owned ? ' owned' : ''}">${owned ? (selected ? 'EQUIPPED' : 'OWNED') : `$${car.price.toLocaleString()}`}</span>
-    `;
+    item.innerHTML = owned
+      ? `
+        <div>
+          <strong>${car.name}</strong>
+          <small>${car.tagline} • ${car.baseSpeedKmh} km/h</small>
+        </div>
+        <span class="car-price owned">${selected ? 'EQUIPPED' : 'OWNED'}</span>
+      `
+      : `
+        <div>
+          <strong>${car.name}</strong>
+          <small>${car.tagline} • ${car.baseSpeedKmh} km/h</small>
+        </div>
+      `;
     item.addEventListener('click', () => {
-      engine.selectOrBuyCar(car.id);
-      renderGarage();
+      if (owned) {
+        engine.selectOrBuyCar(car.id);
+        renderGarage();
+      } else {
+        openCarBuyModal(car.id);
+      }
     });
     row.appendChild(item);
 
     if (!owned) {
+      const actions = document.createElement('div');
+      actions.className = 'car-item-actions';
+
+      const buyBtn = document.createElement('button');
+      buyBtn.className = `car-buy-btn${save.cash < car.price ? ' unaffordable' : ''}`;
+      buyBtn.title = `Buy ${car.name} for $${car.price.toLocaleString()}`;
+      buyBtn.innerHTML = `<b>BUY</b><small>$${car.price.toLocaleString()}</small>`;
+      buyBtn.addEventListener('click', () => openCarBuyModal(car.id));
+      actions.appendChild(buyBtn);
+
       const adBtn = document.createElement('button');
       adBtn.className = 'ad-mini-btn';
       adBtn.title = `Watch ad to unlock ${car.name}`;
@@ -167,7 +228,9 @@ function renderGarage(): void {
           renderGarage();
         });
       });
-      row.appendChild(adBtn);
+      actions.appendChild(adBtn);
+
+      row.appendChild(actions);
     }
 
     carList.appendChild(row);
@@ -261,6 +324,7 @@ function updateHud(h: HudSnapshot): void {
 
   // Menu info
   $('menu-cash').textContent = h.totalCash.toLocaleString();
+  $('menu-lives').textContent = h.lives.toLocaleString();
   $('menu-best').textContent = h.bestScore.toLocaleString();
   $('menu-car-name').textContent = h.selectedCarName;
   updateSegmentActive('menu-theme-group', 'theme', h.theme);
@@ -276,6 +340,12 @@ function updateHud(h: HudSnapshot): void {
   // In-game HUD numbers
   $('hud-score').textContent = h.score.toLocaleString();
   $('hud-dist').textContent = h.distanceM >= 1000 ? `${(h.distanceM / 1000).toFixed(2)}km` : `${h.distanceM}m`;
+  const showLifeHud = !h.mp.active && !h.online.active && h.gameMode === 'endless';
+  $('hud-life-card').classList.toggle('hidden', !showLifeHud);
+  if (showLifeHud) {
+    $('hud-lives').textContent = h.lives.toLocaleString();
+    $('hud-life-fill').style.width = `${Math.min(100, (h.lifeProgressM / HEART_DISTANCE_STEP_M) * 100).toFixed(1)}%`;
+  }
   $('hud-cash-earned').textContent = h.cashEarned.toLocaleString();
   $('hud-speed').textContent = String(Math.round(h.speedKmh)).padStart(3, '0');
   $('hud-gear').textContent = String(h.gear);
@@ -559,11 +629,15 @@ function updateHud(h: HudSnapshot): void {
     const rematchBtn = $('btn-mp-rematch') as HTMLButtonElement;
     const retryBtn = $('btn-retry') as HTMLButtonElement;
     const reviveBtn = $('btn-revive') as HTMLButtonElement;
+    const endlessReviveRow = $('go-endless-revive-row');
+    const goLifeBar = $('go-life-bar');
 
     modalCard.classList.toggle('wide-sb', h.online.active);
     sbEl.classList.toggle('hidden', !h.online.active);
     statsGrid.classList.toggle('hidden', h.online.active);
     onlineAgainBtn.classList.toggle('hidden', !h.online.active);
+    endlessReviveRow.classList.add('hidden');
+    goLifeBar.classList.add('hidden');
 
     if (h.online.active) {
       const rank = h.online.myRank;
@@ -710,7 +784,30 @@ function updateHud(h: HudSnapshot): void {
       $('go-near').textContent = String(h.nearMisses);
       $('go-combo').textContent = `x${h.bestComboRun}`;
       $('go-cash').textContent = `+$${h.cashEarned.toLocaleString()}`;
-      reviveBtn.classList.toggle('hidden', h.reviveUsed);
+      if (h.gameMode === 'endless') {
+        reviveBtn.classList.add('hidden');
+        endlessReviveRow.classList.remove('hidden');
+        goLifeBar.classList.remove('hidden');
+        $('go-lives-count').textContent = h.lives.toLocaleString();
+        const progKm = (h.lifeProgressM / 1000).toFixed(2);
+        const stepKm = (HEART_DISTANCE_STEP_M / 1000).toFixed(2);
+        $('go-life-progress').textContent = h.heartsEarnedRun > 0
+          ? `+${h.heartsEarnedRun} ♥ earned • ${progKm}/${stepKm} km`
+          : `${progKm} / ${stepKm} km to next ♥`;
+
+        const reviveLifeBtn = $('btn-revive-life') as HTMLButtonElement;
+        const canAfford = h.lives >= h.nextReviveCost;
+        const lifeWord = h.nextReviveCost === 1 ? 'LIFE' : 'LIVES';
+        reviveLifeBtn.disabled = !canAfford;
+        $('revive-life-title').textContent = `♥ ${h.nextChanceOrdinal} CHANCE`;
+        $('revive-life-sub').textContent = canAfford
+          ? `USE ${h.nextReviveCost} ${lifeWord}`
+          : `NEED ${h.nextReviveCost} ♥ (HAVE ${h.lives})`;
+        $('revive-ad-title').textContent = '▶ WATCH AD';
+        $('revive-ad-sub').textContent = `FREE ${h.nextChanceOrdinal} CHANCE`;
+      } else {
+        reviveBtn.classList.toggle('hidden', h.reviveUsed);
+      }
       rematchBtn.classList.add('hidden');
       retryBtn.classList.remove('hidden');
     }
@@ -752,8 +849,26 @@ manualOverlay.addEventListener('click', (e) => {
   }
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !manualOverlay.classList.contains('hidden')) {
+  if (e.key === 'Escape' && !carBuyModal.classList.contains('hidden')) {
+    closeCarBuyModal();
+  } else if (e.key === 'Escape' && !manualOverlay.classList.contains('hidden')) {
     manualOverlay.classList.add('hidden');
+  }
+});
+
+// Car purchase confirmation modal buttons
+$('btn-car-buy-cancel').addEventListener('click', () => closeCarBuyModal());
+carBuyModal.addEventListener('click', (e) => {
+  if (e.target === carBuyModal) {
+    closeCarBuyModal();
+  }
+});
+$('btn-car-buy-confirm').addEventListener('click', () => {
+  if (!pendingBuyCarId) return;
+  const bought = engine.selectOrBuyCar(pendingBuyCarId);
+  closeCarBuyModal();
+  if (bought) {
+    renderGarage();
   }
 });
 
@@ -844,6 +959,11 @@ $('btn-garage').addEventListener('click', () => {
 });
 $('btn-garage-back').addEventListener('click', () => engine.backToMenu());
 $('btn-garage-race').addEventListener('click', () => engine.startRace());
+$('btn-buy-heart').addEventListener('click', () => {
+  if (engine.buyHeart()) {
+    renderGarage();
+  }
+});
 
 // Wire Play with Friends Lobby
 $('btn-mp-back').addEventListener('click', () => engine.leaveMultiplayer());
@@ -972,7 +1092,18 @@ $('btn-pause-restart').addEventListener('click', () => engine.startRace());
 $('btn-pause-menu').addEventListener('click', () => engine.returnToMenu());
 
 // Wire Game Over modal
-$('btn-revive').addEventListener('click', () => engine.reviveAfterCrash());
+$('btn-revive-life').addEventListener('click', () => engine.reviveWithLife());
+$('btn-revive-ad').addEventListener('click', () => {
+  const title = $('revive-ad-sub').textContent?.replace(/^FREE\s+/i, '') || 'SECOND CHANCE';
+  showRewardedAd(`${title} REVIVE`, 'Watch short ad to continue your Endless run', () => {
+    engine.reviveByAd();
+  });
+});
+$('btn-revive').addEventListener('click', () => {
+  showRewardedAd('SECOND CHANCE REVIVE', 'Watch short ad to continue your run', () => {
+    engine.reviveByAd();
+  });
+});
 $('btn-retry').addEventListener('click', () => engine.startRace());
 $('btn-go-garage').addEventListener('click', () => {
   engine.leaveOnlineFriend();
