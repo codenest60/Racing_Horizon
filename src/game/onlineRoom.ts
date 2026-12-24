@@ -12,7 +12,7 @@ type OnlineWireMsg =
   | { type: 'roster'; racers: OnlineRacerState[]; status: 'searching' | 'countdown' | 'racing'; seed: number; countdownSec: number }
   | { type: 'countdown'; sec: number }
   | { type: 'start'; seed: number; racers: OnlineRacerState[] }
-  | { type: 'state'; racer: OnlineRacerState }
+  | { type: 'state'; racer: OnlineRacerState; seq?: number; tMs?: number }
   | { type: 'chat'; msg: OnlineChatMessage }
   | { type: 'leave'; id: string };
 
@@ -23,6 +23,8 @@ const LOBBY_COUNTDOWN_SEC = 3;
 export interface OnlineRoomCallbacks {
   onChange: () => void;
   onStartRace: (seed: number) => void;
+  onRacerState?: (racer: OnlineRacerState, meta: { seq?: number; tMs?: number }) => void;
+  onRacerLeft?: (id: string) => void;
 }
 
 export class OnlineRoom {
@@ -41,6 +43,7 @@ export class OnlineRoom {
   private bc: BroadcastChannel | null = null;
   private lobbyTimerAccum = 0;
   private stateSendAccum = 0;
+  private stateSeq = 0;
   private active = false;
   private localName = 'RACER';
   private localCarId = 'gt86';
@@ -315,6 +318,7 @@ export class OnlineRoom {
       if (!existed && this.status === 'racing') return;
       if (!existed && this.racers.size >= ONLINE_MAX_PLAYERS) return;
       this.racers.set(msg.racer.id, { ...msg.racer, isSelf: false });
+      this.callbacks.onRacerState?.(msg.racer, { seq: msg.seq, tMs: msg.tMs });
       if (!existed && (this.status === 'searching' || this.status === 'countdown')) {
         this.addSystemChat(`${msg.racer.name} joined (${this.racers.size}/${ONLINE_MAX_PLAYERS})!`);
         this.checkLobbyReadyState();
@@ -339,6 +343,7 @@ export class OnlineRoom {
     const r = this.racers.get(id);
     if (!r) return;
     this.racers.delete(id);
+    this.callbacks.onRacerLeft?.(id);
     this.addSystemChat(`${r.name} left — removed from scoreboard.`);
     this.checkLobbyReadyState();
     this.callbacks.onChange();
@@ -434,11 +439,18 @@ export class OnlineRoom {
       me.lossTimeSec = selfState.lossTimeSec;
     }
 
-    // Broadcast local player state at ~10 Hz (smooth with interpolation + gentle on Supabase quota)
+    // Adaptive broadcast rate: ~20 Hz for 2–4 players, ~12 Hz for 5–10 players
+    const sendInterval = this.racers.size <= 4 ? 0.05 : 0.083;
     this.stateSendAccum += rawDt;
-    if (this.stateSendAccum >= 0.1 && me) {
+    if (this.stateSendAccum >= sendInterval && me) {
       this.stateSendAccum = 0;
-      this.sendWire({ type: 'state', racer: { ...me, isSelf: false } });
+      this.stateSeq += 1;
+      this.sendWire({
+        type: 'state',
+        racer: { ...me, isSelf: false },
+        seq: this.stateSeq,
+        tMs: performance.now(),
+      });
     }
   }
 

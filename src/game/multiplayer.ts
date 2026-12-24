@@ -40,6 +40,8 @@ export interface MpStartMsg {
 export interface MpStateMsg {
   type: 'state';
   playerId: string;
+  seq?: number;
+  tMs?: number;
   x: number;
   distanceM: number;
   speedKmh: number;

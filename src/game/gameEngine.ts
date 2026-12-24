@@ -5,6 +5,7 @@ import { buildPlayerCar, type PlayerCarRig } from './carBuilder';
 import { drawLocationPinTag, TAG_CANVAS_H, TAG_CANVAS_W } from './carTag';
 import { HOST_CLOSED_DEFAULT_MSG, MultiplayerClient, type MpMessage } from './multiplayer';
 import { OnlineRoom } from './onlineRoom';
+import { RivalSmoother } from './rivalSmoother';
 import { loadSave, persistSave } from './storage';
 import { createTextureBundle, type TextureBundle } from './textures';
 import { TrafficSystem } from './trafficSystem';
@@ -172,7 +173,9 @@ export class GameEngine {
     seed: 12345,
   };
   private readonly mpPlayers = new Map<string, MpPlayerState>();
-  private readonly mpSmooth = new Map<string, { x: number; dist: number }>();
+  private readonly mpSmoother = new RivalSmoother();
+  private readonly mpLatestPose = new Map<string, { x: number; dist: number }>();
+  private mpStateSeq = 0;
   private mpOpponentConnected = false;
   private mpOppName = 'FRIEND';
   private mpOppCarId = 'gt86';
@@ -207,6 +210,7 @@ export class GameEngine {
   private onlineLossTimeSec = 0;
   private onlineMyFinished = false;
   private onlineMyFinishTimeSec = 0;
+  private readonly onlineSmoother = new RivalSmoother();
   private onlineCarPool: RivalCarSlot[] = [];
 
   // Input flags
@@ -277,7 +281,8 @@ export class GameEngine {
       onHostClosed: (message) => this.handleGuestHostClosed(message),
       onPlayerDisconnected: (playerId) => {
         this.mpPlayers.delete(playerId);
-        this.mpSmooth.delete(playerId);
+        this.mpSmoother.delete(playerId);
+        this.mpLatestPose.delete(playerId);
         this.syncPrimaryOpponentSummary();
         if (this.mpActive && (this.phase === 'playing' || this.phase === 'countdown')) {
           const remainingOthers = Array.from(this.mpPlayers.values()).filter((p) => !p.isSelf);
@@ -304,6 +309,19 @@ export class GameEngine {
     this.onlineRoom = new OnlineRoom({
       onChange: () => this.emitHud(),
       onStartRace: (seed) => this.beginOnlineRace(seed),
+      onRacerState: (racer, meta) => {
+        this.onlineSmoother.pushSnapshot(racer.id, {
+          x: racer.x,
+          distanceM: racer.distanceM,
+          speedKmh: racer.speedKmh,
+          seq: meta.seq,
+          tMs: meta.tMs,
+          crashed: racer.crashed,
+        });
+      },
+      onRacerLeft: (id) => {
+        this.onlineSmoother.delete(id);
+      },
     });
 
     this.rebuildPlayerCar();
@@ -645,7 +663,8 @@ export class GameEngine {
     };
     if (!this.mpClient.role) {
       this.mpPlayers.clear();
-      this.mpSmooth.clear();
+      this.mpSmoother.clear();
+      this.mpLatestPose.clear();
       this.syncSelfIntoMpPlayers(0);
       this.mpStatus = 'idle';
       this.mpStatusMessage = 'Host a room to get a 6-digit numeric code (valid 5 min) or join with a code.';
@@ -684,7 +703,8 @@ export class GameEngine {
     this.mpActive = false;
     this.mpMatchStarted = false;
     this.mpPlayers.clear();
-    this.mpSmooth.clear();
+    this.mpSmoother.clear();
+    this.mpLatestPose.clear();
     this.mpOpponentConnected = false;
     this.mpStatus = 'idle';
     this.mpStatusMessage = '';
@@ -797,6 +817,7 @@ export class GameEngine {
     this.onlineLossTimeSec = 0;
     this.onlineMyFinished = false;
     this.onlineMyFinishTimeSec = 0;
+    this.onlineSmoother.clear();
     this.clearOnlineCarPool();
     this.traffic.setSeed(null);
     this.phase = 'menu';
@@ -814,6 +835,7 @@ export class GameEngine {
     this.onlineLossTimeSec = 0;
     this.onlineMyFinished = false;
     this.onlineMyFinishTimeSec = 0;
+    this.onlineSmoother.clear();
     this.resetRunState();
     this.traffic.setSeed(seed);
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
@@ -879,7 +901,15 @@ export class GameEngine {
     }
     const candidates = Array.from(this.onlineRoom.racers.values())
       .filter((r) => !r.isSelf && !r.crashed)
-      .map((r) => ({ r, relZ: this.distanceM - r.distanceM }))
+      .map((r) => {
+        const pose = this.onlineSmoother.sample(
+          r.id,
+          rawDt,
+          { x: r.x, distanceM: r.distanceM, speedKmh: r.speedKmh, crashed: r.crashed },
+          this.phase === 'playing'
+        );
+        return { r, pose, relZ: this.distanceM - pose.distanceM };
+      })
       .filter((item) => item.relZ > -220 && item.relZ < 120)
       .sort((a, b) => Math.abs(a.relZ) - Math.abs(b.relZ))
       .slice(0, 9);
@@ -890,21 +920,20 @@ export class GameEngine {
         if (this.onlineCarPool[i]) this.onlineCarPool[i].rig.root.visible = false;
         continue;
       }
-      const { r, relZ } = item;
+      const { r, pose, relZ } = item;
       const slot = this.ensureOnlinePoolSlot(i, r.carId, r.paintHex);
       slot.rig.root.visible = true;
-      slot.rig.root.position.set(r.x, 0, relZ);
-      slot.rig.root.rotation.set(0, 0, 0);
+      slot.rig.root.position.set(pose.x, 0, relZ);
+      slot.rig.root.rotation.set(0, pose.yaw, pose.roll);
 
-      const mps = r.speedKmh / 3.6;
-      for (const w of slot.rig.wheels) w.rotation.x -= mps * rawDt * 2.9;
+      for (const w of slot.rig.wheels) w.rotation.x -= pose.speedMps * rawDt * 2.9;
       for (const bm of slot.rig.brakeLights) bm.emissiveIntensity = r.braking ? 4.2 : 1.7;
       for (const flame of slot.rig.nitroFlames) {
         flame.visible = r.nitro;
         if (r.nitro) flame.scale.set(1, 1, 0.8 + Math.random() * 0.5);
       }
 
-      const delta = Math.round(r.distanceM - this.distanceM);
+      const delta = Math.round(pose.distanceM - this.distanceM);
       const subtext = `${delta >= 0 ? '+' : ''}${delta}m`;
       const key = `${r.name}|${subtext}|${r.paintHex}|${r.crashed}`;
       if (key !== slot.lastKey) {
@@ -981,7 +1010,7 @@ export class GameEngine {
       this.mpOppCrashed = primary.crashed;
       this.mpOppFinished = primary.finished;
       this.mpOppRematchRequested = primary.rematchRequested;
-      const sm = this.mpSmooth.get(primary.id);
+      const sm = this.mpLatestPose.get(primary.id);
       if (sm) {
         this.mpOppXSmooth = sm.x;
         this.mpOppDistSmooth = sm.dist;
@@ -995,7 +1024,8 @@ export class GameEngine {
     this.mpActive = true;
     this.mpMatchStarted = false;
     this.mpPlayers.clear();
-    this.mpSmooth.clear();
+    this.mpSmoother.clear();
+    this.mpLatestPose.clear();
     this.mpOpponentConnected = false;
     this.mpRematchRequested = false;
     this.mpOppRematchRequested = false;
@@ -1027,7 +1057,8 @@ export class GameEngine {
     this.mpActive = true;
     this.mpMatchStarted = false;
     this.mpPlayers.clear();
-    this.mpSmooth.clear();
+    this.mpSmoother.clear();
+    this.mpLatestPose.clear();
     this.mpOpponentConnected = false;
     this.mpRematchRequested = false;
     this.mpOppRematchRequested = false;
@@ -1128,7 +1159,9 @@ export class GameEngine {
       : [LANE_CENTERS[0], LANE_CENTERS[1], LANE_CENTERS[2], LANE_CENTERS[3]];
     this.playerX = lanePool[myIdx % lanePool.length];
 
-    this.mpSmooth.clear();
+    this.mpSmoother.clear();
+    this.mpLatestPose.clear();
+    this.mpStateSeq = 0;
     orderedIds.forEach((id, idx) => {
       const p = this.mpPlayers.get(id);
       if (p) {
@@ -1140,7 +1173,8 @@ export class GameEngine {
         p.finished = false;
         p.finishTimeSec = 0;
         p.rematchRequested = false;
-        this.mpSmooth.set(id, { x: p.x, dist: 0 });
+        this.mpSmoother.reset(id, p.x, 0, 20);
+        this.mpLatestPose.set(id, { x: p.x, dist: 0 });
       }
     });
 
@@ -1176,8 +1210,9 @@ export class GameEngine {
       for (const p of msg.players) {
         if (p.id === this.mpClient.playerId) continue;
         this.mpPlayers.set(p.id, { ...p, isSelf: false });
-        if (!this.mpSmooth.has(p.id)) {
-          this.mpSmooth.set(p.id, { x: p.x, dist: p.distanceM });
+        if (!this.mpLatestPose.has(p.id)) {
+          this.mpSmoother.reset(p.id, p.x, p.distanceM, p.speedKmh / 3.6);
+          this.mpLatestPose.set(p.id, { x: p.x, dist: p.distanceM });
         }
       }
       this.syncPrimaryOpponentSummary();
@@ -1206,8 +1241,9 @@ export class GameEngine {
         finishTimeSec: 0,
         rematchRequested: false,
       });
-      if (!this.mpSmooth.has(msg.playerId)) {
-        this.mpSmooth.set(msg.playerId, { x: LANE_CENTERS[3], dist: 0 });
+      if (!this.mpLatestPose.has(msg.playerId)) {
+        this.mpSmoother.reset(msg.playerId, LANE_CENTERS[3], 0, 20);
+        this.mpLatestPose.set(msg.playerId, { x: LANE_CENTERS[3], dist: 0 });
       }
       this.syncPrimaryOpponentSummary();
       if (this.mpClient.role === 'host') {
@@ -1276,8 +1312,16 @@ export class GameEngine {
         rematchRequested: prev?.rematchRequested ?? false,
       };
       this.mpPlayers.set(msg.playerId, updated);
-      if (!this.mpSmooth.has(msg.playerId)) {
-        this.mpSmooth.set(msg.playerId, { x: msg.x, dist: msg.distanceM });
+      this.mpSmoother.pushSnapshot(msg.playerId, {
+        x: msg.x,
+        distanceM: msg.distanceM,
+        speedKmh: msg.speedKmh,
+        seq: msg.seq,
+        tMs: msg.tMs,
+        crashed: msg.crashed,
+      });
+      if (!this.mpLatestPose.has(msg.playerId)) {
+        this.mpLatestPose.set(msg.playerId, { x: msg.x, dist: msg.distanceM });
       }
       this.syncPrimaryOpponentSummary();
 
@@ -1322,23 +1366,36 @@ export class GameEngine {
     }
 
     const others = Array.from(this.mpPlayers.values()).filter((p) => !p.isSelf);
-    const visibleItems: { p: MpPlayerState; relZ: number; sx: number; sd: number }[] = [];
+    const visibleItems: {
+      p: MpPlayerState;
+      relZ: number;
+      sx: number;
+      sd: number;
+      speedMps: number;
+      yaw: number;
+      roll: number;
+    }[] = [];
 
     for (const p of others) {
-      let sm = this.mpSmooth.get(p.id);
-      if (!sm) {
-        sm = { x: p.x, dist: p.distanceM };
-        this.mpSmooth.set(p.id, sm);
-      }
-      if (this.phase === 'playing' && !p.crashed) {
-        sm.dist += (p.speedKmh / 3.6) * rawDt;
-      }
-      sm.dist = THREE.MathUtils.lerp(sm.dist, p.distanceM, Math.min(1, rawDt * 12));
-      sm.x = THREE.MathUtils.lerp(sm.x, p.x, Math.min(1, rawDt * 12));
+      const pose = this.mpSmoother.sample(
+        p.id,
+        rawDt,
+        { x: p.x, distanceM: p.distanceM, speedKmh: p.speedKmh, crashed: p.crashed },
+        this.phase === 'playing'
+      );
+      this.mpLatestPose.set(p.id, { x: pose.x, dist: pose.distanceM });
 
-      const relZ = this.distanceM - sm.dist;
+      const relZ = this.distanceM - pose.distanceM;
       if (relZ > -220 && relZ < 140) {
-        visibleItems.push({ p, relZ, sx: sm.x, sd: sm.dist });
+        visibleItems.push({
+          p,
+          relZ,
+          sx: pose.x,
+          sd: pose.distanceM,
+          speedMps: pose.speedMps,
+          yaw: pose.yaw,
+          roll: pose.roll,
+        });
       }
     }
 
@@ -1351,14 +1408,13 @@ export class GameEngine {
         if (this.mpCarPool[i]) this.mpCarPool[i].rig.root.visible = false;
         continue;
       }
-      const { p, relZ, sx, sd } = item;
+      const { p, relZ, sx, sd, speedMps, yaw, roll } = item;
       const slot = this.ensureMpPoolSlot(i, p.carId, p.paintHex);
       slot.rig.root.visible = true;
       slot.rig.root.position.set(sx, 0, relZ);
-      slot.rig.root.rotation.set(0, 0, 0);
+      slot.rig.root.rotation.set(0, yaw, roll);
 
-      const mps = p.speedKmh / 3.6;
-      for (const w of slot.rig.wheels) w.rotation.x -= mps * rawDt * 2.9;
+      for (const w of slot.rig.wheels) w.rotation.x -= speedMps * rawDt * 2.9;
       for (const bm of slot.rig.brakeLights) bm.emissiveIntensity = p.braking ? 4.2 : 1.7;
       for (const flame of slot.rig.nitroFlames) {
         flame.visible = p.nitro;
@@ -1393,9 +1449,12 @@ export class GameEngine {
     if (!this.mpActive) return;
     this.syncSelfIntoMpPlayers(brakeInput);
     if (!this.mpClient.isConnected() && this.mpClient.role !== 'host') return;
+    this.mpStateSeq += 1;
     this.mpClient.send({
       type: 'state',
       playerId: this.mpClient.playerId,
+      seq: this.mpStateSeq,
+      tMs: performance.now(),
       x: this.playerX,
       distanceM: this.distanceM,
       speedKmh: this.speedMps * 3.6,
@@ -2246,10 +2305,11 @@ export class GameEngine {
     this.updateOnlineRivalCarsVisual(rawDt);
     this.updateParticles(dt, this.speedMps);
 
-    // Broadcast player state at ~10 Hz during multiplayer (smooth with interpolation + gentle on cloud quota)
+    // Adaptive broadcast rate: ~20 Hz for 2–4 players, ~12 Hz for 5–10 players
     if (this.mpActive) {
+      const mpInterval = this.mpPlayers.size <= 4 ? 0.05 : 0.083;
       this.mpSendAccum += rawDt;
-      if (this.mpSendAccum >= 0.1) {
+      if (this.mpSendAccum >= mpInterval) {
         this.mpSendAccum = 0;
         this.sendMpState(brakeInput);
       }
