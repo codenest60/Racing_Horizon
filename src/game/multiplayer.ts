@@ -1,5 +1,6 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { getSupabaseClient } from './supabaseClient';
+import type { TrafficSnapshotTuple } from './trafficSystem';
 import {
   MP_CODE_TTL_MS,
   MP_MAX_PLAYERS,
@@ -61,6 +62,33 @@ export interface MpRematchMsg {
   playerId: string;
 }
 
+export interface MpBumpMsg {
+  type: 'bump';
+  fromId: string;
+  targetId: string;
+  pushVx: number;
+  pushDist: number;
+  speedDelta: number;
+}
+
+export interface MpTrafficSnapshotMsg {
+  type: 'traffic';
+  seq: number;
+  cars: TrafficSnapshotTuple[];
+}
+
+export interface MpTrafficYieldMsg {
+  type: 'traffic-yield';
+  carId: number;
+  targetLane: number;
+}
+
+export interface MpTrafficLaunchMsg {
+  type: 'traffic-launch';
+  carId: number;
+  playerSpeedMps: number;
+}
+
 export interface MpLeaveMsg {
   type: 'leave';
   playerId: string;
@@ -84,6 +112,10 @@ export type MpMessage =
   | MpStartMsg
   | MpStateMsg
   | MpRematchMsg
+  | MpBumpMsg
+  | MpTrafficSnapshotMsg
+  | MpTrafficYieldMsg
+  | MpTrafficLaunchMsg
   | MpLeaveMsg
   | MpHostClosedMsg
   | MpErrorMsg;
@@ -635,6 +667,10 @@ export class MultiplayerClient {
 
   public send(msg: MpMessage): void {
     this.emitEnvelope({ senderId: this.playerId, payload: msg });
+  }
+
+  public sendTo(targetId: string, msg: MpMessage): void {
+    this.emitEnvelope({ senderId: this.playerId, targetId, payload: msg });
   }
 
   public closeRoomByHost(message = HOST_CLOSED_DEFAULT_MSG, onDone?: () => void): void {

@@ -20,6 +20,7 @@ import {
   HEART_DISTANCE_STEP_M,
   HEART_PRICE,
   LANE_CENTERS,
+  MP_BASE_SPEED_MPS,
   MP_MAX_PLAYERS,
   ONLINE_TARGET_DISTANCE_M,
   PAINTS,
@@ -110,6 +111,9 @@ export class GameEngine {
   private highBeamFlashTimer = 0;
   private hornCooldown = 0;
   private bumpCooldown = 0;
+  private mpBumpCooldown = 0;
+  private mpTrafficHitCooldown = 0;
+  private mpHitCalloutCooldown = 0;
   private wiperPhase = 0;
   private cameraShake = 0;
   private nearMissPunch = 0;
@@ -176,6 +180,8 @@ export class GameEngine {
   private readonly mpSmoother = new RivalSmoother();
   private readonly mpLatestPose = new Map<string, { x: number; dist: number }>();
   private mpStateSeq = 0;
+  private mpTrafficSeq = 0;
+  private mpTrafficSendAccum = 0;
   private mpOpponentConnected = false;
   private mpOppName = 'FRIEND';
   private mpOppCarId = 'gt86';
@@ -391,15 +397,21 @@ export class GameEngine {
     this.updateCameraVisibility();
   }
 
+  private getActiveTheme(): EnvironmentTheme {
+    return this.mpActive ? this.mpConfig.theme : this.save.theme;
+  }
+
   private applyEnvironmentAndTraffic(): void {
-    this.world.applyTheme(this.save.theme, this.save.trafficMode);
-    this.traffic.setTheme(this.save.theme);
+    const theme = this.getActiveTheme();
+    this.world.applyTheme(theme, this.save.trafficMode);
+    this.traffic.setTheme(theme);
     this.updateHeadlightIntensity();
   }
 
   private updateHeadlightIntensity(): void {
-    const isNight = this.save.theme === 'night';
-    const isSunset = this.save.theme === 'sunset';
+    const theme = this.getActiveTheme();
+    const isNight = theme === 'night';
+    const isSunset = theme === 'sunset';
     const boost = this.highBeamOn || this.highBeamFlashTimer > 0 ? 1.85 : 1.0;
     for (const spot of this.playerCar.headlightSpots) {
       spot.intensity = (isNight ? 9.5 : isSunset ? 2.8 : 0) * boost;
@@ -553,6 +565,10 @@ export class GameEngine {
     this.audio.unlock();
     if (this.phase !== 'playing' || this.hornCooldown > 0) return;
     this.hornCooldown = 0.55;
+    if (this.mpActive) {
+      this.triggerMpYieldAlert('YIELD!');
+      return;
+    }
     this.traffic.triggerYieldAlert(this.playerX, this.save.trafficMode, () => {
       this.addScore(50);
       this.emitCallout('YIELD!', '+50 RESPECT', 'yield');
@@ -566,6 +582,10 @@ export class GameEngine {
     this.highBeamOn = !this.highBeamOn;
     this.updateHeadlightIntensity();
     if (this.phase === 'playing') {
+      if (this.mpActive) {
+        this.triggerMpYieldAlert('FLASHED!');
+        return;
+      }
       this.traffic.triggerYieldAlert(this.playerX, this.save.trafficMode, () => {
         this.addScore(50);
         this.emitCallout('FLASHED!', '+50 RESPECT', 'yield');
@@ -573,7 +593,24 @@ export class GameEngine {
     }
   }
 
+  private triggerMpYieldAlert(label: string): void {
+    const cand = this.traffic.findYieldCandidate(this.playerX, this.mpConfig.trafficMode);
+    if (!cand) return;
+    if (this.mpClient.role === 'host') {
+      if (this.traffic.yieldCarById(cand.id, cand.targetLane, this.mpConfig.trafficMode)) {
+        this.sendMpTrafficSnapshot();
+        this.addScore(50);
+        this.emitCallout(label, '+50 RESPECT', 'yield');
+      }
+    } else {
+      this.mpClient.send({ type: 'traffic-yield', carId: cand.id, targetLane: cand.targetLane });
+      this.addScore(50);
+      this.emitCallout(label, '+50 RESPECT', 'yield');
+    }
+  }
+
   public setTheme(theme: EnvironmentTheme): void {
+    if (this.mpActive) return; // Play with Friends uses 1 shared environment for all players
     this.audio.unlock();
     this.audio.playUiClick(700);
     this.save.theme = theme;
@@ -583,6 +620,7 @@ export class GameEngine {
   }
 
   public cycleTheme(): void {
+    if (this.mpActive) return; // Play with Friends uses 1 shared environment for all players
     const order: EnvironmentTheme[] = ['day', 'sunset', 'night'];
     const idx = order.indexOf(this.save.theme);
     this.setTheme(order[(idx + 1) % order.length]);
@@ -661,6 +699,7 @@ export class GameEngine {
       theme: this.save.theme,
       trafficMode: this.save.trafficMode,
     };
+    this.applyEnvironmentAndTraffic();
     if (!this.mpClient.role) {
       this.mpPlayers.clear();
       this.mpSmoother.clear();
@@ -719,6 +758,7 @@ export class GameEngine {
     this.phase = 'menu';
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
     this.speedMps = 22;
+    this.applyEnvironmentAndTraffic();
     this.updateCameraVisibility();
     this.emitHud();
   }
@@ -823,6 +863,7 @@ export class GameEngine {
     this.phase = 'menu';
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
     this.speedMps = 22;
+    this.applyEnvironmentAndTraffic();
     this.updateCameraVisibility();
     this.emitHud();
   }
@@ -1076,7 +1117,7 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.playUiClick(680);
     this.mpConfig = { ...this.mpConfig, ...partial };
-    this.save.theme = this.mpConfig.theme;
+    if (partial.theme) this.save.theme = partial.theme;
     this.save.trafficMode = this.mpConfig.trafficMode;
     this.applyEnvironmentAndTraffic();
     if (this.mpClient.isConnected()) {
@@ -1126,12 +1167,13 @@ export class GameEngine {
     this.mpActive = true;
     this.mpMatchStarted = true;
     this.mpConfig = { ...config };
-    this.save.theme = config.theme;
     this.save.trafficMode = config.trafficMode;
     this.applyEnvironmentAndTraffic();
 
     this.resetRunState();
-    this.traffic.setSeed(config.seed);
+    this.traffic.resetWorldTraffic(config.seed);
+    this.mpTrafficSeq = 0;
+    this.mpTrafficSendAccum = 0;
 
     if (roster && roster.length > 0) {
       for (const p of roster) {
@@ -1189,6 +1231,11 @@ export class GameEngine {
     this.syncSelfIntoMpPlayers(0);
     this.syncPrimaryOpponentSummary();
 
+    if (this.mpClient.role === 'host') {
+      this.traffic.seedInitialWorldTraffic(this.getMpPlayerDistances(), config.trafficMode);
+      this.sendMpTrafficSnapshot();
+    }
+
     if (config.mode === 'timer') {
       this.timeRemaining = config.durationSec;
     }
@@ -1204,7 +1251,6 @@ export class GameEngine {
     if (msg.type === 'roster') {
       this.mpConfig = { ...msg.config };
       this.mpMatchStarted = msg.started;
-      this.save.theme = this.mpConfig.theme;
       this.save.trafficMode = this.mpConfig.trafficMode;
       this.applyEnvironmentAndTraffic();
       for (const p of msg.players) {
@@ -1262,10 +1308,60 @@ export class GameEngine {
 
     if (msg.type === 'config') {
       this.mpConfig = { ...msg.config };
-      this.save.theme = this.mpConfig.theme;
       this.save.trafficMode = this.mpConfig.trafficMode;
       this.applyEnvironmentAndTraffic();
       this.emitHud();
+      return;
+    }
+
+    if (msg.type === 'traffic') {
+      if (!this.mpActive || this.mpClient.role === 'host') return;
+      this.traffic.applyWorldSnapshot(msg.cars, msg.seq, this.distanceM);
+      return;
+    }
+
+    if (msg.type === 'traffic-yield') {
+      if (!this.mpActive || this.mpClient.role !== 'host') return;
+      if (this.traffic.yieldCarById(msg.carId, msg.targetLane, this.mpConfig.trafficMode)) {
+        this.sendMpTrafficSnapshot();
+      }
+      return;
+    }
+
+    if (msg.type === 'traffic-launch') {
+      if (!this.mpActive) return;
+      this.traffic.launchCarById(msg.carId, msg.playerSpeedMps);
+      return;
+    }
+
+    if (msg.type === 'bump') {
+      if (!this.mpActive || this.phase !== 'playing') return;
+      if (msg.targetId !== this.mpClient.playerId) return;
+      const carSpec = this.getCurrentCarSpec();
+      const stats = getDerivedStats(carSpec, this.getCurrentUpgrades());
+      const maxSpeedMps = stats.topSpeedKmh / 3.6 + (this.isNitroActive ? 18 : 0);
+      const clampedVx = THREE.MathUtils.clamp(msg.pushVx, -9.5, 9.5);
+      const clampedDist = THREE.MathUtils.clamp(msg.pushDist, -1.6, 1.6);
+      const clampedSpdDelta = THREE.MathUtils.clamp(msg.speedDelta, -8, 6);
+      this.playerVx += clampedVx * 0.72;
+      this.distanceM = Math.max(0, this.distanceM + clampedDist * 0.55);
+      this.speedMps = THREE.MathUtils.clamp(this.speedMps + clampedSpdDelta * 0.6, 12, maxSpeedMps);
+      this.cameraShake = Math.max(this.cameraShake, 0.34);
+      if (this.mpBumpCooldown <= 0) {
+        this.mpBumpCooldown = 0.2;
+        this.audio.playCrash();
+        for (let i = 0; i < 8; i++) {
+          this.spawnParticle(
+            'spark',
+            this.playerX + Math.sign(clampedVx || 1) * carSpec.width * 0.45,
+            0.7,
+            0,
+            (Math.random() - 0.5) * 10,
+            1.8 + Math.random() * 4,
+            (Math.random() - 0.5) * 8
+          );
+        }
+      }
       return;
     }
 
@@ -1290,7 +1386,6 @@ export class GameEngine {
     if (msg.type === 'state') {
       if (msg.playerId === this.mpClient.playerId) return;
       const prev = this.mpPlayers.get(msg.playerId);
-      const justCrashed = msg.crashed && !(prev?.crashed ?? false);
       const justFinished = msg.finished && !(prev?.finished ?? false);
 
       const updated: MpPlayerState = {
@@ -1326,10 +1421,7 @@ export class GameEngine {
       this.syncPrimaryOpponentSummary();
 
       if (this.phase === 'playing' && this.mpActive) {
-        const others = Array.from(this.mpPlayers.values()).filter((p) => !p.isSelf);
-        if (justCrashed && others.length > 0 && others.every((p) => p.crashed)) {
-          this.finishMpMatch('win', others.length === 1 ? `${updated.name} CRASHED!` : 'ALL FRIENDS CRASHED!');
-        } else if (justFinished && this.mpConfig.mode === 'distance') {
+        if (justFinished && this.mpConfig.mode === 'distance') {
           this.finishMpMatch('lose', `${updated.name} FINISHED (${msg.finishTimeSec.toFixed(1)}s)`);
         }
       }
@@ -1443,6 +1535,27 @@ export class GameEngine {
       const distScale = THREE.MathUtils.clamp(1 + Math.abs(relZ) * 0.025, 1, 3.2);
       slot.tagSprite.scale.set(2.8 * distScale, 1.12 * distScale, 1);
     }
+  }
+
+  private getMpPlayerDistances(): number[] {
+    const out: number[] = [this.distanceM];
+    for (const p of this.mpPlayers.values()) {
+      if (!p.isSelf) {
+        out.push(this.mpLatestPose.get(p.id)?.dist ?? p.distanceM);
+      }
+    }
+    return out;
+  }
+
+  private sendMpTrafficSnapshot(): void {
+    if (!this.mpActive || this.mpClient.role !== 'host') return;
+    if (!this.mpClient.isConnected()) return;
+    this.mpTrafficSeq += 1;
+    this.mpClient.send({
+      type: 'traffic',
+      seq: this.mpTrafficSeq,
+      cars: this.traffic.getWorldSnapshot(),
+    });
   }
 
   private sendMpState(brakeInput: number): void {
@@ -1665,6 +1778,9 @@ export class GameEngine {
     this.isNewBest = false;
     this.elapsedRun = 0;
     this.bumpCooldown = 0;
+    this.mpBumpCooldown = 0;
+    this.mpTrafficHitCooldown = 0;
+    this.mpHitCalloutCooldown = 0;
     this.cameraShake = 0;
     this.nearMissPunch = 0;
     this.resetHoodBird();
@@ -1914,7 +2030,7 @@ export class GameEngine {
         throttle: 0,
         nitro: false,
         drifting: false,
-        rain: this.save.theme === 'night',
+        rain: this.getActiveTheme() === 'night',
         horn: false,
         slowMo: false,
       });
@@ -1975,6 +2091,17 @@ export class GameEngine {
         ? -(this.mpConfig.targetDistanceM - this.distanceM)
         : this.checkpointZ;
       this.world.update(rawDt, this.speedMps, showGate, gateZ);
+      if (this.mpActive) {
+        if (this.mpClient.role === 'host') {
+          this.mpTrafficSendAccum += rawDt;
+          if (this.mpTrafficSendAccum >= 0.1) {
+            this.mpTrafficSendAccum = 0;
+            this.sendMpTrafficSnapshot();
+          }
+        } else {
+          this.traffic.stepWorldClient(0, this.distanceM);
+        }
+      }
       this.updateOpponentCarVisual(rawDt);
       this.updateOnlineRivalCarsVisual(rawDt);
       this.updateCarVisuals(rawDt, 0, false, carSpec.interiorAccent);
@@ -2014,7 +2141,7 @@ export class GameEngine {
         throttle: 0,
         nitro: false,
         drifting: false,
-        rain: this.save.theme === 'night',
+        rain: this.getActiveTheme() === 'night',
         horn: false,
         slowMo: false,
       });
@@ -2066,7 +2193,7 @@ export class GameEngine {
         throttle: 0,
         nitro: false,
         drifting: false,
-        rain: this.save.theme === 'night',
+        rain: this.getActiveTheme() === 'night',
         horn: false,
         slowMo: false,
       });
@@ -2087,6 +2214,9 @@ export class GameEngine {
 
     if (this.hornCooldown > 0) this.hornCooldown -= rawDt;
     if (this.bumpCooldown > 0) this.bumpCooldown -= rawDt;
+    if (this.mpBumpCooldown > 0) this.mpBumpCooldown -= rawDt;
+    if (this.mpTrafficHitCooldown > 0) this.mpTrafficHitCooldown -= rawDt;
+    if (this.mpHitCalloutCooldown > 0) this.mpHitCalloutCooldown -= rawDt;
     if (this.highBeamFlashTimer > 0) {
       this.highBeamFlashTimer -= rawDt;
       if (this.highBeamFlashTimer <= 0) this.updateHeadlightIntensity();
@@ -2300,7 +2430,20 @@ export class GameEngine {
         this.emitCallout('BREEZEWAY RIDGE', 'BACK TO THE WINDMILLS', 'checkpoint');
       }
     }
-    this.traffic.update(dt, this.speedMps, this.save.trafficMode, difficulty, this.distanceM);
+    if (this.mpActive) {
+      if (this.mpClient.role === 'host') {
+        this.traffic.stepWorldHost(dt, this.getMpPlayerDistances(), this.mpConfig.trafficMode, difficulty, this.distanceM);
+        this.mpTrafficSendAccum += rawDt;
+        if (this.mpTrafficSendAccum >= 0.1) {
+          this.mpTrafficSendAccum = 0;
+          this.sendMpTrafficSnapshot();
+        }
+      } else {
+        this.traffic.stepWorldClient(dt, this.distanceM);
+      }
+    } else {
+      this.traffic.update(dt, this.speedMps, this.save.trafficMode, difficulty, this.distanceM);
+    }
     this.updateOpponentCarVisual(rawDt);
     this.updateOnlineRivalCarsVisual(rawDt);
     this.updateParticles(dt, this.speedMps);
@@ -2330,6 +2473,9 @@ export class GameEngine {
 
     // Collision & Near-Miss Detection
     this.checkTrafficInteractions(carSpec, speedKmh);
+    if (this.mpActive && this.phase === 'playing') {
+      this.checkPlayerCarCollisions(carSpec, activeMaxSpeed, brakeInput);
+    }
 
     // Visuals, Gauges, Camera & Audio
     const rpmData = this.computeRpmAndGear(speedKmh);
@@ -2344,7 +2490,7 @@ export class GameEngine {
       throttle: gasInput,
       nitro: this.isNitroActive,
       drifting: this.isDrifting,
-      rain: this.save.theme === 'night',
+      rain: this.getActiveTheme() === 'night',
       horn: hornInput,
       slowMo: this.isFocusActive,
     });
@@ -2371,7 +2517,17 @@ export class GameEngine {
         if (t.kind === 'rickshaw' && speedKmh > 100) {
           const pushDir = Math.sign(t.x - this.playerX) || (Math.random() > 0.5 ? 1 : -1);
           this.traffic.launchRickshaw(t, pushDir, this.speedMps);
-          this.speedMps = Math.max(18, this.speedMps * 0.88);
+          this.speedMps = this.mpActive
+            ? Math.min(this.speedMps, MP_BASE_SPEED_MPS)
+            : Math.max(18, this.speedMps * 0.88);
+          if (this.mpActive) {
+            this.combo = 0;
+            this.comboTimer = 0;
+            if (t.id !== undefined) {
+              this.mpClient.send({ type: 'traffic-launch', carId: t.id, playerSpeedMps: this.speedMps });
+            }
+            this.sendMpState(0);
+          }
           this.cameraShake = Math.max(this.cameraShake, 0.45);
           this.addScore(300);
           this.cashEarned += 50;
@@ -2387,8 +2543,61 @@ export class GameEngine {
               (Math.random() - 0.5) * 12
             );
           }
-          this.emitCallout('FLYING RICKSHAW! 🚀', '+300  +$50', 'insane');
+          this.emitCallout(
+            'FLYING RICKSHAW! 🚀',
+            this.mpActive ? `SPEED RESET • ${Math.round(MP_BASE_SPEED_MPS * 3.6)} KM/H` : '+300  +$50',
+            'insane'
+          );
           continue;
+        }
+
+        // Play with Friends: hitting any non-player vehicle NEVER eliminates/closes/restarts —
+        // cleanly separate the cars and reset speed back to base speed!
+        if (this.mpActive) {
+          const roadLimit = ROAD_WIDTH * 0.5 - carSpec.width * 0.5 - 0.16;
+          const push = Math.sign(this.playerX - t.x) || (this.playerX > 0 ? -1 : 1);
+          const overlapX = pHalfW + tHalfW - dx;
+          this.playerX = THREE.MathUtils.clamp(
+            this.playerX + push * Math.min(0.85, overlapX + 0.12),
+            -roadLimit,
+            roadLimit
+          );
+          this.playerVx = push * 4.8;
+          // Separate player longitudinally instead of mutating shared world traffic position
+          if (Math.abs(this.playerX - t.x) < (pHalfW + tHalfW) * 0.92) {
+            const overlapZ = pHalfL + tHalfL - dz;
+            if (t.z <= 0) {
+              this.distanceM = Math.max(0, this.distanceM - (overlapZ + 0.08));
+            } else {
+              this.distanceM += overlapZ + 0.08;
+            }
+          }
+          this.speedMps = Math.min(this.speedMps, MP_BASE_SPEED_MPS);
+          this.combo = 0;
+          this.comboTimer = 0;
+          this.isNitroActive = false;
+          this.cameraShake = Math.max(this.cameraShake, speedKmh > 150 ? 0.65 : 0.38);
+          if (this.mpTrafficHitCooldown <= 0) {
+            this.mpTrafficHitCooldown = 0.45;
+            this.audio.playCrash();
+            for (let i = 0; i < 16; i++) {
+              this.spawnParticle(
+                'spark',
+                (this.playerX + t.x) * 0.5,
+                0.7,
+                t.z * 0.5,
+                (Math.random() - 0.5) * 14,
+                2 + Math.random() * 6,
+                (Math.random() - 0.5) * 10
+              );
+            }
+            if (this.mpHitCalloutCooldown <= 0) {
+              this.mpHitCalloutCooldown = 1.1;
+              this.emitCallout('CRASH!', `BASE SPEED • ${Math.round(MP_BASE_SPEED_MPS * 3.6)} KM/H`, 'insane');
+            }
+            this.sendMpState(0);
+          }
+          return;
         }
 
         if (speedKmh <= 150) {
@@ -2457,9 +2666,6 @@ export class GameEngine {
             });
             this.emitHud();
           }
-        } else if (this.mpActive) {
-          this.mpMyCrashed = true;
-          this.finishMpMatch('lose', t.oncoming ? 'YOU CRASHED (HEAD-ON)' : 'YOU CRASHED!');
         } else {
           this.endRun(t.oncoming ? 'HEAD-ON COLLISION' : 'HIGHWAY CRASH');
         }
@@ -2490,6 +2696,124 @@ export class GameEngine {
           const tag = this.combo > 1 ? `x${this.combo} COMBO` : `+$${cash}`;
           this.emitCallout(insane ? 'INSANE CUT!' : 'NEAR MISS!', tag, insane ? 'insane' : 'near');
         }
+      }
+    }
+  }
+
+  /**
+   * Solid car-to-car physics between players in Play with Friends.
+   * Uses MTV (Minimum Translation Vector) so cars physically touch, rub, bump-draft,
+   * and push each other without ever passing through.
+   */
+  private checkPlayerCarCollisions(
+    carSpec: { width: number; length: number },
+    activeMaxSpeed: number,
+    brakeInput: number
+  ): void {
+    const myHalfW = carSpec.width * 0.48;
+    const myHalfL = carSpec.length * 0.48;
+    const roadLimit = ROAD_WIDTH * 0.5 - carSpec.width * 0.5 - 0.16;
+
+    for (const p of this.mpPlayers.values()) {
+      if (p.isSelf) continue;
+      const rivalSpec = getCarById(p.carId);
+      const rHalfW = rivalSpec.width * 0.48;
+      const rHalfL = rivalSpec.length * 0.48;
+      const rivalPose = this.mpLatestPose.get(p.id) ?? { x: p.x, dist: p.distanceM };
+
+      const dx = this.playerX - rivalPose.x;
+      const dDist = this.distanceM - rivalPose.dist;
+      const minX = myHalfW + rHalfW;
+      const minZ = myHalfL + rHalfL;
+      const overlapX = minX - Math.abs(dx);
+      const overlapZ = minZ - Math.abs(dDist);
+
+      if (overlapX <= 0 || overlapZ <= 0) continue;
+
+      const rivalSpeedMps = Math.max(0, p.speedKmh / 3.6);
+      let bumpVx = 0;
+      let bumpDist = 0;
+      let bumpSpeedDelta = 0;
+      let sparkX = (this.playerX + rivalPose.x) * 0.5;
+      let sparkZ = (this.distanceM - rivalPose.dist) * 0.5;
+
+      if (overlapX < overlapZ) {
+        // Side-to-side rubbing / shunting
+        const pushDir = dx > 0 ? 1 : dx < 0 ? -1 : this.playerX > 0 ? -1 : 1;
+        const nextX = this.playerX + pushDir * (overlapX + 0.03);
+        const clampedX = THREE.MathUtils.clamp(nextX, -roadLimit, roadLimit);
+        const pinned = Math.abs(clampedX - nextX) > 0.02;
+
+        this.playerX = clampedX;
+        this.playerVx = pushDir * Math.max(Math.abs(this.playerVx) * 0.45, 5.2);
+        this.rollVisual += -pushDir * 0.035;
+        this.speedMps = Math.max(12, this.speedMps * 0.985);
+
+        // If pinned tightly against a guardrail, add slight longitudinal separation so cars never fuse
+        if (pinned) {
+          const zDir = dDist >= 0 ? 1 : -1;
+          this.distanceM = Math.max(0, this.distanceM + zDir * 0.18);
+          bumpDist = -zDir * 0.18;
+        }
+
+        bumpVx = -pushDir * 5.6;
+        bumpSpeedDelta = -0.6;
+        sparkX = rivalPose.x + pushDir * rHalfW;
+      } else {
+        // Front / Rear bumper collision
+        if (dDist <= 0) {
+          // My front bumper hit rival's rear bumper — stay cleanly behind rival
+          this.distanceM = Math.max(0, this.distanceM - (overlapZ + 0.04));
+          const targetSpd = Math.max(12, Math.min(this.speedMps * 0.88, rivalSpeedMps * 0.96));
+          bumpSpeedDelta = Math.max(1.2, (this.speedMps - rivalSpeedMps) * 0.45);
+          this.speedMps = targetSpd;
+          bumpDist = Math.min(0.6, overlapZ * 0.5 + 0.12);
+          sparkZ = -myHalfL;
+        } else {
+          // Rival rear-ended me — clean forward push (bump draft!)
+          this.distanceM = Math.max(0, this.distanceM + (overlapZ + 0.04));
+          const boosted = Math.max(this.speedMps, rivalSpeedMps * 1.02);
+          this.speedMps = Math.min(activeMaxSpeed, boosted);
+          bumpDist = -Math.min(0.6, overlapZ * 0.5 + 0.12);
+          bumpSpeedDelta = -1.6;
+          sparkZ = myHalfL;
+        }
+      }
+
+      // Immediately reflect any longitudinal adjustment on rival slot to prevent 1-frame clipping
+      const newRelZ = this.distanceM - rivalPose.dist;
+      for (const slot of this.mpCarPool) {
+        if (slot.rig.root.visible && Math.abs(slot.rig.root.position.x - rivalPose.x) < 0.05) {
+          slot.rig.root.position.z = newRelZ;
+          break;
+        }
+      }
+
+      this.cameraShake = Math.max(this.cameraShake, 0.28);
+
+      if (this.mpBumpCooldown <= 0) {
+        this.mpBumpCooldown = 0.22;
+        this.audio.playCrash();
+        for (let i = 0; i < 10; i++) {
+          this.spawnParticle(
+            'spark',
+            sparkX,
+            0.7,
+            sparkZ,
+            (Math.random() - 0.5) * 11,
+            1.8 + Math.random() * 4.5,
+            (Math.random() - 0.5) * 9
+          );
+        }
+        this.mpClient.sendTo(p.id, {
+          type: 'bump',
+          fromId: this.mpClient.playerId,
+          targetId: p.id,
+          pushVx: bumpVx,
+          pushDist: bumpDist,
+          speedDelta: bumpSpeedDelta,
+        });
+        this.sendMpState(brakeInput);
       }
     }
   }
@@ -2588,7 +2912,7 @@ export class GameEngine {
     }
 
     // If Night Rain wipers sweep actively while bird visits, keep it gracefully departing instead of getting hit
-    if (this.hoodBirdPhase === 'perched' && this.save.theme === 'night' && this.save.wipersAuto) {
+    if (this.hoodBirdPhase === 'perched' && this.getActiveTheme() === 'night' && this.save.wipersAuto) {
       this.hoodBirdPhase = 'departing';
       this.hoodBirdTimer = 1.2;
     }
@@ -2762,7 +3086,7 @@ export class GameEngine {
     }
 
     // Windshield wipers sweep in Night Rain!
-    const wipersOn = this.save.theme === 'night' && this.save.wipersAuto;
+    const wipersOn = this.getActiveTheme() === 'night' && this.save.wipersAuto;
     if (wipersOn) {
       this.wiperPhase += rawDt * 3.8;
       const sweep = (Math.sin(this.wiperPhase) * 0.5 + 0.5) * 1.45;
@@ -2821,7 +3145,7 @@ export class GameEngine {
           isWrongWay: this.isWrongWay,
           combo: this.combo,
           accent,
-          night: this.save.theme === 'night',
+          night: this.getActiveTheme() === 'night',
         });
       }
     }
@@ -2931,7 +3255,7 @@ export class GameEngine {
       driftScoreLive: this.driftScoreLive,
       timeRemaining: Math.max(0, this.timeRemaining),
       checkpointsHit: this.checkpointsHit,
-      theme: this.save.theme,
+      theme: this.getActiveTheme(),
       camera: this.save.camera,
       trafficMode: this.save.trafficMode,
       gameMode: this.save.gameMode,
@@ -2939,7 +3263,7 @@ export class GameEngine {
       countdownValue: Math.ceil(this.countdownTimer),
       highBeamOn: this.highBeamOn || this.highBeamFlashTimer > 0,
       hornActive: this.keys.has('KeyH') || this.touch.horn,
-      wipersOn: this.save.theme === 'night' && this.save.wipersAuto,
+      wipersOn: this.getActiveTheme() === 'night' && this.save.wipersAuto,
       speedRatio: THREE.MathUtils.clamp(speedKmh / Math.max(100, stats.topSpeedKmh), 0, 1.25),
       crashReason: this.crashReason,
       reviveUsed: this.revivesUsed > 0,
@@ -2985,6 +3309,7 @@ export class GameEngine {
       } satisfies MpHudState,
       online: {
         active: this.onlineActive,
+        roomId: this.onlineActive ? this.onlineRoom.roomId : '',
         status: this.onlineRoom.status,
         statusMessage: this.onlineRoom.statusMessage,
         lobbyCountdownSec: this.onlineRoom.lobbyCountdownSec,

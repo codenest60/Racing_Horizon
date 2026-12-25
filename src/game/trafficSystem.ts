@@ -4,7 +4,33 @@ import { LANE_CENTERS, type EnvironmentTheme, type TrafficMode } from './types';
 
 export type TrafficKind = 'sedan' | 'suv' | 'coupe' | 'hatch' | 'truck' | 'bus' | 'rickshaw';
 
+export const TRAFFIC_KINDS: readonly TrafficKind[] = ['sedan', 'suv', 'coupe', 'hatch', 'truck', 'bus', 'rickshaw'];
+
+/**
+ * Compact wire tuple for Play with Friends host-authoritative world-space traffic:
+ * [id, kindIdx, colorIdx, lane, targetLane, x, distM, speedMps, baseSpeedMps, flags, blinkerTimer]
+ * flags: bit 0 = oncoming, bit 1 = yieldingToPlayer, bits 2-3 = blinkerDir + 1
+ */
+export type TrafficSnapshotTuple = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
 export interface TrafficCar {
+  id?: number;
+  color?: string;
+  distM?: number;           // Absolute world distance along highway (shared world mode)
+  netTargetDistM?: number;  // Smoothed network target distM (guest interpolation)
+  netTargetX?: number;      // Smoothed network target X (guest interpolation)
   group: THREE.Group;
   kind: TrafficKind;
   lane: number;
@@ -72,6 +98,8 @@ export class TrafficSystem {
   private isNight = false;
   private blinkerPhase = 0;
   private rng: (() => number) | null = null;
+  private nextWorldCarId = 1;
+  private lastNetSeq = -1;
   private truckCabGeo!: THREE.BufferGeometry;
   private truckFairingGeo!: THREE.BufferGeometry;
   private truckCargoGeo!: THREE.BufferGeometry;
@@ -929,6 +957,540 @@ export class TrafficSystem {
     this.twinkles.length = 0;
     this.spawnTimer = 0.3;
     this.globalLaneChangeTimer = 15.0;
+    this.nextWorldCarId = 1;
+    this.lastNetSeq = -1;
+  }
+
+  public resetWorldTraffic(seed: number | null = null): void {
+    this.setSeed(seed);
+    this.clear();
+  }
+
+  public seedInitialWorldTraffic(playerDists: number[], trafficMode: TrafficMode): void {
+    const baseDist = playerDists.length > 0 ? Math.max(...playerDists) : 0;
+    // Populate 6 well-spaced starter cars ahead so every player sees the same opening highway immediately
+    const offsets = [42, 74, 108, 142, 178, 212];
+    for (const off of offsets) {
+      this.trySpawnWorld(baseDist + off, playerDists, trafficMode, 0);
+    }
+    this.spawnTimer = 0.45;
+  }
+
+  private canSpawnWorldAt(lane: number, distM: number, minGap: number, playerDists: number[]): boolean {
+    for (const pd of playerDists) {
+      if (Math.abs(pd - distM) < 15) return false;
+    }
+    for (const c of this.cars) {
+      if (c.flying) continue;
+      const cd = c.distM ?? 0;
+      if ((c.lane === lane || c.targetLane === lane) && Math.abs(cd - distM) < minGap + c.length * 0.6) {
+        return false;
+      }
+    }
+    // Fair-play wall prevention: never block all 4 lanes within 16m window
+    const blockedLanes = new Set<number>([lane]);
+    for (const c of this.cars) {
+      if (c.flying) continue;
+      if (Math.abs((c.distM ?? 0) - distM) < 16) {
+        blockedLanes.add(c.lane);
+      }
+    }
+    return blockedLanes.size < 4;
+  }
+
+  private createWorldCarMesh(
+    id: number,
+    kind: TrafficKind,
+    color: string,
+    lane: number,
+    targetLane: number,
+    x: number,
+    distM: number,
+    speedMps: number,
+    baseSpeedMps: number,
+    oncoming: boolean,
+    blinkerDir: -1 | 0 | 1,
+    blinkerTimer: number,
+    yieldingToPlayer: boolean,
+    myDistM: number
+  ): TrafficCar {
+    const spec = VEHICLE_SPECS[kind];
+    const meshData = this.buildVehicleMesh(kind, color);
+    const z = myDistM - distM;
+    meshData.group.position.set(x, 0, z);
+    meshData.group.rotation.y = oncoming ? Math.PI : 0;
+
+    const car: TrafficCar = {
+      id,
+      color,
+      distM,
+      netTargetDistM: distM,
+      netTargetX: x,
+      group: meshData.group,
+      kind,
+      lane,
+      targetLane,
+      x,
+      z,
+      speedMps,
+      baseSpeedMps,
+      oncoming,
+      width: spec.w,
+      length: spec.l,
+      height: spec.h,
+      wheels: meshData.wheels,
+      blinkerLeft: meshData.blinkerLeft,
+      blinkerRight: meshData.blinkerRight,
+      blinkerDir,
+      blinkerTimer,
+      laneChangeCooldown: 3.5 + this.rand() * 5,
+      yieldingToPlayer,
+      yieldRewarded: yieldingToPlayer,
+      nearMissed: false,
+      headGlows: meshData.headGlows,
+      tailGlows: meshData.tailGlows,
+    };
+
+    this.updateGlowVisibility(car);
+    this.group.add(car.group);
+    this.cars.push(car);
+    return car;
+  }
+
+  private trySpawnWorld(
+    spawnDistM: number,
+    playerDists: number[],
+    trafficMode: TrafficMode,
+    intensity: number,
+    myDistM = 0
+  ): boolean {
+    const lane = Math.floor(this.rand() * 4);
+    const oncoming = trafficMode === 'twoway' && lane < 2;
+    const kind = this.pickRandomKind(oncoming);
+    const spec = VEHICLE_SPECS[kind];
+    const minGap = spec.l + 11 - Math.min(3, intensity * 2);
+
+    if (!this.canSpawnWorldAt(lane, spawnDistM, minGap, playerDists)) return false;
+
+    const color = VEHICLE_PALETTE[Math.floor(this.rand() * VEHICLE_PALETTE.length)];
+    const baseSpeed = spec.minSpd + this.rand() * (spec.maxSpd - spec.minSpd);
+    const id = this.nextWorldCarId++;
+    this.createWorldCarMesh(
+      id,
+      kind,
+      color,
+      lane,
+      lane,
+      LANE_CENTERS[lane],
+      spawnDistM,
+      baseSpeed,
+      baseSpeed,
+      oncoming,
+      0,
+      0,
+      false,
+      myDistM
+    );
+    return true;
+  }
+
+  private isWorldLaneClearForSwitch(car: TrafficCar, targetLane: number, trafficMode: TrafficMode): boolean {
+    if (targetLane < 0 || targetLane > 3) return false;
+    if (trafficMode === 'twoway') {
+      if (car.oncoming && targetLane >= 2) return false;
+      if (!car.oncoming && targetLane < 2) return false;
+    }
+    const cd = car.distM ?? 0;
+    for (const other of this.cars) {
+      if (other === car || other.flying) continue;
+      if (other.lane === targetLane || other.targetLane === targetLane) {
+        if (Math.abs((other.distM ?? 0) - cd) < (car.length + other.length) * 0.5 + 9) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  public findYieldCandidate(playerX: number, trafficMode: TrafficMode): { id: number; targetLane: number } | null {
+    let closest: TrafficCar | null = null;
+    let bestDist = 52;
+    for (const c of this.cars) {
+      if (c.flying || c.oncoming || c.id === undefined) continue;
+      if (c.z > -4 || c.z < -56) continue;
+      if (Math.abs(c.x - playerX) > 2.1) continue;
+      if (c.blinkerDir !== 0) continue;
+      const dist = -c.z;
+      if (dist < bestDist) {
+        bestDist = dist;
+        closest = c;
+      }
+    }
+    if (!closest || closest.id === undefined) return null;
+
+    const candidates = trafficMode === 'twoway'
+      ? [2, 3].filter((l) => l !== closest!.lane)
+      : [closest.lane - 1, closest.lane + 1];
+    for (const cand of candidates) {
+      if (this.isWorldLaneClearForSwitch(closest, cand, trafficMode)) {
+        return { id: closest.id, targetLane: cand };
+      }
+    }
+    return null;
+  }
+
+  public yieldCarById(carId: number, targetLane: number, trafficMode: TrafficMode): boolean {
+    const car = this.cars.find((c) => c.id === carId && !c.flying);
+    if (!car || car.blinkerDir !== 0) return false;
+    if (!this.isWorldLaneClearForSwitch(car, targetLane, trafficMode)) return false;
+    car.targetLane = targetLane;
+    car.blinkerDir = targetLane < car.lane ? -1 : 1;
+    car.blinkerTimer = 0.25;
+    car.yieldingToPlayer = true;
+    return true;
+  }
+
+  public launchCarById(carId: number, playerSpeedMps: number): boolean {
+    const car = this.cars.find((c) => c.id === carId && !c.flying);
+    if (!car) return false;
+    this.launchRickshaw(car, 1, playerSpeedMps);
+    return true;
+  }
+
+  public getWorldSnapshot(): TrafficSnapshotTuple[] {
+    const out: TrafficSnapshotTuple[] = [];
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    for (const c of this.cars) {
+      if (c.flying || c.id === undefined) continue;
+      const kindIdx = Math.max(0, TRAFFIC_KINDS.indexOf(c.kind));
+      const colorIdx = Math.max(0, VEHICLE_PALETTE.indexOf(c.color ?? VEHICLE_PALETTE[0]));
+      const flags =
+        (c.oncoming ? 1 : 0) |
+        (c.yieldingToPlayer ? 2 : 0) |
+        (((c.blinkerDir + 1) & 3) << 2);
+      out.push([
+        c.id,
+        kindIdx,
+        colorIdx,
+        c.lane,
+        c.targetLane,
+        r2(c.x),
+        r2(c.distM ?? 0),
+        r2(c.speedMps),
+        r2(c.baseSpeedMps),
+        flags,
+        r2(Math.max(0, c.blinkerTimer)),
+      ]);
+    }
+    return out;
+  }
+
+  public applyWorldSnapshot(snapshot: TrafficSnapshotTuple[], seq: number, myDistM: number): void {
+    if (seq <= this.lastNetSeq) return;
+    this.lastNetSeq = seq;
+
+    const seenIds = new Set<number>();
+    for (const tuple of snapshot) {
+      const [id, kindIdx, colorIdx, lane, targetLane, x, distM, speedMps, baseSpeedMps, flags, blinkerTimer] = tuple;
+      seenIds.add(id);
+
+      const oncoming = (flags & 1) !== 0;
+      const yieldingToPlayer = (flags & 2) !== 0;
+      const blinkerDir = (((flags >> 2) & 3) - 1) as -1 | 0 | 1;
+
+      const existing = this.cars.find((c) => c.id === id);
+      if (!existing) {
+        const kind = TRAFFIC_KINDS[kindIdx] ?? 'sedan';
+        const color = VEHICLE_PALETTE[colorIdx] ?? VEHICLE_PALETTE[0];
+        this.createWorldCarMesh(
+          id,
+          kind,
+          color,
+          lane,
+          targetLane,
+          x,
+          distM,
+          speedMps,
+          baseSpeedMps,
+          oncoming,
+          blinkerDir,
+          blinkerTimer,
+          yieldingToPlayer,
+          myDistM
+        );
+      } else if (!existing.flying) {
+        existing.lane = lane;
+        existing.targetLane = targetLane;
+        existing.speedMps = speedMps;
+        existing.baseSpeedMps = baseSpeedMps;
+        existing.blinkerDir = blinkerDir;
+        existing.blinkerTimer = blinkerTimer;
+        existing.yieldingToPlayer = yieldingToPlayer;
+        existing.netTargetX = x;
+        existing.netTargetDistM = distM;
+        // Snap immediately if desynced by a large distance (e.g. first join)
+        if (Math.abs((existing.distM ?? distM) - distM) > 25) {
+          existing.distM = distM;
+          existing.x = x;
+          existing.z = myDistM - distM;
+          existing.group.position.set(x, 0, existing.z);
+        }
+      }
+    }
+
+    for (let i = this.cars.length - 1; i >= 0; i--) {
+      const c = this.cars[i];
+      if (c.flying || c.id === undefined) continue;
+      if (!seenIds.has(c.id)) {
+        this.group.remove(c.group);
+        this.cars.splice(i, 1);
+      }
+    }
+  }
+
+  public stepWorldHost(
+    dt: number,
+    playerDists: number[],
+    trafficMode: TrafficMode,
+    difficultyIntensity: number,
+    myDistM: number
+  ): void {
+    this.blinkerPhase += dt * 7.2;
+    const blinkOn = Math.sin(this.blinkerPhase) > 0;
+
+    const minDist = playerDists.length > 0 ? Math.min(...playerDists) : myDistM;
+    const maxDist = playerDists.length > 0 ? Math.max(...playerDists) : myDistM;
+    const span = Math.max(0, maxDist - minDist);
+
+    // Strictly paced global autonomous lane changes across the shared highway
+    const laneChangeInterval = maxDist < 10000 ? 15.0 : 10.0;
+    this.globalLaneChangeTimer -= dt;
+    if (this.globalLaneChangeTimer <= 0) {
+      const minLane = trafficMode === 'twoway' ? 2 : 0;
+      const eligible = this.cars.filter(
+        (c) =>
+          !c.flying &&
+          !c.oncoming &&
+          c.kind !== 'bus' &&
+          c.kind !== 'truck' &&
+          c.kind !== 'rickshaw' &&
+          c.blinkerDir === 0 &&
+          playerDists.some((pd) => (c.distM ?? 0) > pd + 38 && (c.distM ?? 0) < pd + 155)
+      );
+      if (eligible.length > 0) {
+        const chosen = eligible[Math.floor(this.rand() * eligible.length)];
+        const dir = this.rand() > 0.5 ? 1 : -1;
+        const cand = chosen.lane + dir;
+        const altCand = chosen.lane - dir;
+        const target =
+          cand >= minLane && cand <= 3 && this.isWorldLaneClearForSwitch(chosen, cand, trafficMode)
+            ? cand
+            : altCand >= minLane && altCand <= 3 && this.isWorldLaneClearForSwitch(chosen, altCand, trafficMode)
+            ? altCand
+            : -1;
+        if (target >= 0) {
+          chosen.targetLane = target;
+          chosen.blinkerDir = target < chosen.lane ? -1 : 1;
+          chosen.blinkerTimer = 1.25;
+          this.globalLaneChangeTimer = laneChangeInterval;
+        } else {
+          this.globalLaneChangeTimer = 1.0;
+        }
+      } else {
+        this.globalLaneChangeTimer = 1.0;
+      }
+    }
+
+    // Pack-aware spawning so both leading and trailing players share the same busy highway
+    const activeCount = this.cars.filter((c) => !c.flying).length;
+    const maxCars = Math.min(34, Math.round(14 + difficultyIntensity * 5 + Math.min(12, span / 85)));
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0 && activeCount < maxCars) {
+      let targetPd = maxDist;
+      if (playerDists.length > 1) {
+        let fewest = Infinity;
+        for (const pd of playerDists) {
+          let count = 0;
+          for (const c of this.cars) {
+            if (c.flying) continue;
+            const cd = c.distM ?? 0;
+            if (cd > pd - 15 && cd < pd + 250) count++;
+          }
+          if (count < fewest) {
+            fewest = count;
+            targetPd = pd;
+          }
+        }
+      }
+      const spawnDist = targetPd + 195 + this.rand() * 45;
+      this.trySpawnWorld(spawnDist, playerDists, trafficMode, difficultyIntensity, myDistM);
+      this.spawnTimer = Math.max(0.28, (0.58 + this.rand() * 0.42) * (1 - difficultyIntensity * 0.25));
+    }
+
+    for (let i = this.cars.length - 1; i >= 0; i--) {
+      const c = this.cars[i];
+      if (c.flying) {
+        if (this.stepFlyingCar(c, dt)) {
+          this.group.remove(c.group);
+          this.cars.splice(i, 1);
+        }
+        continue;
+      }
+
+      const d = c.distM ?? 0;
+      // Car-following in world distance
+      let desiredSpeed = c.baseSpeedMps;
+      for (const other of this.cars) {
+        if (other === c || other.flying || other.oncoming !== c.oncoming) continue;
+        if (other.lane === c.lane || other.targetLane === c.lane) {
+          const od = other.distM ?? 0;
+          const dz = c.oncoming ? d - od : od - d;
+          const safeGap = (c.length + other.length) * 0.5 + 8;
+          if (dz > 0 && dz < safeGap) {
+            desiredSpeed = Math.min(desiredSpeed, other.speedMps * 0.94);
+          }
+        }
+      }
+      c.speedMps += (desiredSpeed - c.speedMps) * Math.min(1, dt * 4);
+      c.distM = d + (c.oncoming ? -c.speedMps : c.speedMps) * dt;
+
+      // Execute lane switch after blinker telegraph
+      if (c.blinkerDir !== 0) {
+        if (c.blinkerTimer > 0) {
+          c.blinkerTimer -= dt;
+        } else {
+          const targetX = LANE_CENTERS[c.targetLane];
+          const diff = targetX - c.x;
+          const latSpeed = c.yieldingToPlayer ? 5.2 : 2.9;
+          const step = Math.sign(diff) * Math.min(Math.abs(diff), latSpeed * dt);
+          c.x += step;
+          c.group.rotation.y = (c.oncoming ? Math.PI : 0) - Math.sign(diff) * 0.08;
+          if (Math.abs(diff) < 0.05) {
+            c.x = targetX;
+            c.lane = c.targetLane;
+            c.blinkerDir = 0;
+            c.yieldingToPlayer = false;
+            c.group.rotation.y = c.oncoming ? Math.PI : 0;
+          }
+        }
+      }
+
+      this.updateCarMeshVisual(c, dt, myDistM, blinkOn);
+
+      // Despawn far behind trailing player or far ahead of lead player
+      if ((c.distM ?? 0) < minDist - 70 || (c.distM ?? 0) > maxDist + 290) {
+        this.group.remove(c.group);
+        this.cars.splice(i, 1);
+      }
+    }
+
+    this.stepTwinkles(dt);
+  }
+
+  public stepWorldClient(dt: number, myDistM: number): void {
+    this.blinkerPhase += dt * 7.2;
+    const blinkOn = Math.sin(this.blinkerPhase) > 0;
+    const kDist = 1 - Math.exp(-12 * dt);
+    const kX = 1 - Math.exp(-14 * dt);
+
+    for (let i = this.cars.length - 1; i >= 0; i--) {
+      const c = this.cars[i];
+      if (c.flying) {
+        if (this.stepFlyingCar(c, dt)) {
+          this.group.remove(c.group);
+          this.cars.splice(i, 1);
+        }
+        continue;
+      }
+
+      const vel = c.oncoming ? -c.speedMps : c.speedMps;
+      const curD = (c.distM ?? 0) + vel * dt;
+      const tgtD = (c.netTargetDistM ?? curD) + vel * dt;
+      c.netTargetDistM = tgtD;
+      c.distM = curD + (tgtD - curD) * kDist;
+
+      const prevX = c.x;
+      const tgtX = c.netTargetX ?? c.x;
+      c.x = c.x + (tgtX - c.x) * kX;
+      const vx = (c.x - prevX) / Math.max(0.001, dt);
+      c.group.rotation.y = (c.oncoming ? Math.PI : 0) - THREE.MathUtils.clamp(vx * 0.025, -0.1, 0.1);
+
+      this.updateCarMeshVisual(c, dt, myDistM, blinkOn);
+    }
+
+    this.stepTwinkles(dt);
+  }
+
+  private updateCarMeshVisual(c: TrafficCar, dt: number, myDistM: number, blinkOn: boolean): void {
+    const amberOn = 0xf59e0b;
+    const amberOff = 0x451a03;
+    c.blinkerLeft.color.setHex(c.blinkerDir === -1 && blinkOn ? amberOn : amberOff);
+    c.blinkerRight.color.setHex(c.blinkerDir === 1 && blinkOn ? amberOn : amberOff);
+
+    const wheelR =
+      c.kind === 'truck' || c.kind === 'bus'
+        ? 0.46
+        : c.kind === 'suv'
+        ? 0.39
+        : c.kind === 'rickshaw'
+        ? 0.37
+        : 0.33;
+    const wheelSpin = (c.speedMps / wheelR) * dt;
+    for (const w of c.wheels) {
+      w.rotation.x -= wheelSpin;
+    }
+
+    c.z = myDistM - (c.distM ?? 0);
+    c.group.position.set(c.x, 0, c.z);
+  }
+
+  private stepFlyingCar(c: TrafficCar, dt: number): boolean {
+    c.flyTime = (c.flyTime ?? 0) + dt;
+    const dur = c.flyDuration ?? 2.35;
+    const t = c.flyTime / dur;
+    if (t >= 1) {
+      this.spawnSkyTwinkle(c.x, c.flyY ?? 20, c.z);
+      return true;
+    }
+    c.x += (c.flyVx ?? 0) * dt;
+    c.flyY = (c.flyY ?? 0) + (c.flyVy ?? 24) * dt;
+    c.flyVy = (c.flyVy ?? 24) - 6.5 * dt;
+    c.z += (c.flyVz ?? -50) * dt;
+    c.group.position.set(c.x, c.flyY, c.z);
+    c.group.rotation.x += (c.flyRotX ?? 10) * dt;
+    c.group.rotation.y += (c.flyRotY ?? 8) * dt;
+    c.group.rotation.z += (c.flyRotZ ?? 10) * dt;
+    const s = Math.max(0.01, 1 - Math.pow(t, 1.3));
+    c.group.scale.setScalar(s);
+    for (const w of c.wheels) {
+      w.rotation.x -= 28 * dt;
+    }
+    return false;
+  }
+
+  private stepTwinkles(dt: number): void {
+    for (let i = this.twinkles.length - 1; i >= 0; i--) {
+      const tw = this.twinkles[i];
+      tw.age += dt;
+      if (tw.age < 0) {
+        tw.sprite.visible = false;
+        continue;
+      }
+      tw.sprite.visible = true;
+      const p = tw.age / tw.duration;
+      if (p >= 1) {
+        this.group.remove(tw.sprite);
+        (tw.sprite.material as THREE.SpriteMaterial).dispose();
+        this.twinkles.splice(i, 1);
+        continue;
+      }
+      const pop = p < 0.22 ? Math.sin((p / 0.22) * (Math.PI / 2)) : Math.pow(1 - (p - 0.22) / 0.78, 1.45);
+      const s = Math.max(0.01, tw.baseScale * pop);
+      tw.sprite.scale.set(s, s, 1);
+      const mat = tw.sprite.material as THREE.SpriteMaterial;
+      mat.opacity = Math.max(0, Math.min(1, pop * 1.15));
+      mat.rotation = p * 1.35;
+    }
   }
 
   public clearAroundPlayer(radius = 24): void {

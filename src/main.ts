@@ -353,6 +353,7 @@ function updateHud(h: HudSnapshot): void {
   $('hud-nos-fill').style.width = `${Math.round(h.nitro * 100)}%`;
   $('hud-focus-fill').style.width = `${Math.round(h.focus * 100)}%`;
   $('hud-cam-label').textContent = h.camera.toUpperCase();
+  $('btn-hud-theme').classList.toggle('hidden', h.mp.active);
   $('btn-hud-theme').textContent = THEME_EMOJI[h.theme];
   $('btn-hud-mute').textContent = h.muted ? '🔇' : '🔊';
 
@@ -486,7 +487,8 @@ function updateHud(h: HudSnapshot): void {
     $('online-status-text').textContent = o.statusMessage;
     $('online-lobby-timer').textContent = o.status === 'countdown' ? `${o.lobbyCountdownSec}s` : `${o.totalRacers}/10`;
     $('online-status-dot').className = `mp-status-dot ${o.totalRacers >= 10 ? 'connected' : 'waiting'}`;
-    $('online-transport-badge').textContent = o.transport === 'webrtc' ? 'ONLINE CLOUD' : o.transport === 'local' ? 'LOCAL TABS' : 'LIVE LOBBY';
+    const roomTag = o.roomId ? `ROOM #${o.roomId.toUpperCase()} • ` : '';
+    $('online-transport-badge').textContent = `${roomTag}${o.transport === 'webrtc' ? 'CLOUD' : o.transport === 'local' ? 'LOCAL' : 'LIVE'}`;
 
     const rosterEl = $('online-roster');
     rosterEl.innerHTML = '';

@@ -10,6 +10,7 @@ export type MpConnStatus = 'idle' | 'creating' | 'waiting' | 'joining' | 'connec
 export const ONLINE_TARGET_DISTANCE_M = 20000;
 export const ONLINE_MAX_PLAYERS = 10;
 export const MP_MAX_PLAYERS = 10;
+export const MP_BASE_SPEED_MPS = 20; // 72 km/h starting/reset speed in Play with Friends
 export const MP_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const HEART_PRICE = 500;
 export const HEART_DISTANCE_STEP_M = 5000; // 5 km per heart
@@ -87,6 +88,7 @@ export interface OnlineChatMessage {
 
 export interface OnlineHudState {
   active: boolean;
+  roomId: string;
   status: 'idle' | 'searching' | 'countdown' | 'racing' | 'finished';
   statusMessage: string;
   lobbyCountdownSec: number;
