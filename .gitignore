@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-ssr
+raw_assets
 *.local
 .DS_Store
 .env

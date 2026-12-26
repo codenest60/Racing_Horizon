@@ -174,35 +174,39 @@ function renderGarage(): void {
 
   // Cars list
   const carList = $('car-list');
+  const previewId = engine.getGaragePreviewCarId();
   carList.innerHTML = '';
   for (const car of CARS) {
     const owned = save.ownedCars.includes(car.id);
     const selected = save.selectedCarId === car.id;
+    const isPreviewing = previewId === car.id && !owned;
     const row = document.createElement('div');
     row.className = owned ? 'car-item-row owned-row' : 'car-item-row';
 
     const item = document.createElement('button');
-    item.className = `car-item${selected ? ' selected' : ''}`;
+    item.className = `car-item${selected && previewId === car.id ? ' selected' : ''}${isPreviewing ? ' previewing' : ''}`;
     item.innerHTML = owned
       ? `
-        <div>
+        <div class="car-item-meta">
           <strong>${car.name}</strong>
           <small>${car.tagline} • ${car.baseSpeedKmh} km/h</small>
         </div>
         <span class="car-price owned">${selected ? 'EQUIPPED' : 'OWNED'}</span>
       `
       : `
-        <div>
+        <div class="car-item-meta">
           <strong>${car.name}</strong>
           <small>${car.tagline} • ${car.baseSpeedKmh} km/h</small>
         </div>
+        ${isPreviewing ? '<span class="car-price preview-tag">PREVIEW</span>' : ''}
       `;
     item.addEventListener('click', () => {
       if (owned) {
         engine.selectOrBuyCar(car.id);
         renderGarage();
       } else {
-        openCarBuyModal(car.id);
+        engine.previewCar(car.id);
+        renderGarage();
       }
     });
     row.appendChild(item);
@@ -236,10 +240,19 @@ function renderGarage(): void {
     carList.appendChild(row);
   }
 
+  // Update Garage race CTA if previewing an unowned car
+  const previewCar = CARS.find((c) => c.id === previewId);
+  const garageRaceBtn = $('btn-garage-race');
+  if (previewCar && !save.ownedCars.includes(previewCar.id)) {
+    garageRaceBtn.textContent = `BUY ${previewCar.name} ($${previewCar.price.toLocaleString()})`;
+  } else {
+    garageRaceBtn.textContent = 'RACE WITH THIS CAR';
+  }
+
   // Paint swatches
   const paintList = $('paint-list');
   paintList.innerHTML = '';
-  const activeHex = save.selectedPaint[save.selectedCarId];
+  const activeHex = save.selectedPaint[previewId] ?? CARS.find((c) => c.id === previewId)?.defaultColor;
   for (const p of PAINTS) {
     const unlocked = save.unlockedPaints.includes(p.id);
     const btn = document.createElement('button');
@@ -960,7 +973,14 @@ $('btn-garage').addEventListener('click', () => {
   renderGarage();
 });
 $('btn-garage-back').addEventListener('click', () => engine.backToMenu());
-$('btn-garage-race').addEventListener('click', () => engine.startRace());
+$('btn-garage-race').addEventListener('click', () => {
+  const previewId = engine.getGaragePreviewCarId();
+  if (!engine.save.ownedCars.includes(previewId)) {
+    openCarBuyModal(previewId);
+    return;
+  }
+  engine.startRace();
+});
 $('btn-buy-heart').addEventListener('click', () => {
   if (engine.buyHeart()) {
     renderGarage();

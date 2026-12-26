@@ -2,11 +2,10 @@ import * as THREE from 'three';
 import { BIRD_PALETTES, createColorfulBird, type BirdRig } from './birdBuilder';
 import {
   buildClusterVisorGeometry,
-  buildLoftedCarGeometry,
   gaussian,
-  sampleBodyAttachment,
 } from './carMath';
-import type { CarModelId, CarSpec } from './types';
+import { instantiatePlayerCarGlb, type GlbCarInstance } from './glbCarLoader';
+import type { CarSpec } from './types';
 
 export interface PlayerCarRig {
   root: THREE.Group;
@@ -41,6 +40,7 @@ export interface PlayerCarRig {
   setPaint: (hex: string) => void;
   setRearMirrorTexture: (tex: THREE.Texture) => void;
   setSideMirrorTexture: (tex: THREE.Texture) => void;
+  dispose?: () => void;
 }
 
 // Helper: connects two exact 3D points with a clean oriented structural bar (zero rotation guesswork!)
@@ -99,199 +99,6 @@ function buildCockpitHoodMesh(width: number, length: number, domeHeight: number)
 }
 
 // Procedural diamond / honeycomb mesh texture for realistic intakes & grilles
-function buildMeshGrilleTexture(style: 'diamond' | 'slats' | 'honeycomb'): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#090b10';
-  ctx.fillRect(0, 0, 256, 128);
-
-  if (style === 'slats') {
-    ctx.fillStyle = '#d1d5db';
-    for (let y = 16; y < 120; y += 20) {
-      ctx.fillRect(0, y, 256, 5);
-    }
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let x = 24; x < 256; x += 48) {
-      ctx.fillRect(x, 0, 2, 128);
-    }
-  } else if (style === 'honeycomb') {
-    ctx.strokeStyle = '#2c3340';
-    ctx.lineWidth = 2.5;
-    const r = 10;
-    const dx = r * 1.5;
-    const dy = r * Math.sqrt(3);
-    for (let row = -1; row < 10; row++) {
-      for (let col = -1; col < 20; col++) {
-        const cx = col * dx;
-        const cy = row * dy + (col % 2 === 0 ? 0 : dy * 0.5);
-        ctx.beginPath();
-        for (let k = 0; k < 6; k++) {
-          const a = (k * Math.PI) / 3;
-          const px = cx + Math.cos(a) * r;
-          const py = cy + Math.sin(a) * r;
-          if (k === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.stroke();
-      }
-    }
-  } else {
-    ctx.strokeStyle = '#374151';
-    ctx.lineWidth = 3;
-    for (let i = -128; i < 384; i += 22) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i + 128, 128);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(i + 128, 0);
-      ctx.lineTo(i, 128);
-      ctx.stroke();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
-
-function buildPlateTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 160;
-  c.height = 42;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 0, 160, 42);
-  ctx.fillStyle = '#1d4ed8';
-  ctx.fillRect(0, 0, 18, 42);
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(1.5, 1.5, 157, 39);
-  ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 20px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('RH • 2026', 88, 22);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createModelWheel(radius: number, width: number, modelId: CarModelId): THREE.Group {
-  const g = new THREE.Group();
-  const isSuv = modelId === 'rav4' || modelId === 'volvo_xc60';
-  const tireMat = new THREE.MeshStandardMaterial({ color: '#111419', roughness: 0.88, metalness: 0.06 });
-  const rimBright = new THREE.MeshStandardMaterial({ color: '#e5e9f0', roughness: 0.18, metalness: 0.92 });
-  const rimGunmetal = new THREE.MeshStandardMaterial({ color: '#3b4250', roughness: 0.28, metalness: 0.85 });
-  const rimBlack = new THREE.MeshStandardMaterial({ color: '#171b24', roughness: 0.35, metalness: 0.72 });
-
-  const caliperColor =
-    modelId === 'supra' ? '#dc2626' : modelId === 'bmw_5' ? '#2563eb' : '#475569';
-  const caliperMat = new THREE.MeshStandardMaterial({ color: caliperColor, roughness: 0.32, metalness: 0.45 });
-
-  // Outer rubber tire
-  const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 32), tireMat);
-  tire.rotation.z = Math.PI / 2;
-  tire.castShadow = true;
-  g.add(tire);
-
-  const rimScale = isSuv ? 0.66 : 0.74;
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(radius * rimScale, radius * rimScale, width + 0.008, 28), rimBlack);
-  barrel.rotation.z = Math.PI / 2;
-  g.add(barrel);
-
-  // Outer machined rim lip ring on both faces
-  for (const side of [-1, 1]) {
-    const lip = new THREE.Mesh(
-      new THREE.TorusGeometry(radius * rimScale, 0.012, 8, 28),
-      modelId === 'rav4' || modelId === 'supra' ? rimGunmetal : rimBright
-    );
-    lip.rotation.y = Math.PI / 2;
-    lip.position.x = side * (width * 0.5 + 0.006);
-    g.add(lip);
-  }
-
-  // Model-specific spoke signature!
-  const addSpokes = (count: number, offsets: number[], spokeThick: number, mat: THREE.Material) => {
-    for (let i = 0; i < count; i++) {
-      const baseA = (i * Math.PI * 2) / count;
-      for (const off of offsets) {
-        const spoke = new THREE.Mesh(
-          new THREE.BoxGeometry(width + 0.022, radius * rimScale * 0.92, spokeThick),
-          mat
-        );
-        spoke.rotation.x = baseA + off;
-        g.add(spoke);
-      }
-    }
-  };
-
-  if (modelId === 'rav4') {
-    addSpokes(5, [-0.18, 0.18], 0.036, rimGunmetal);
-  } else if (modelId === 'bmw_7' || modelId === 'volvo_s90') {
-    addSpokes(10, [0], 0.016, rimBright);
-  } else if (modelId === 'supra') {
-    addSpokes(5, [-0.13, 0.13], 0.02, rimGunmetal);
-  } else if (modelId === 'volvo_xc60' || modelId === 'camry') {
-    addSpokes(5, [-0.16, 0.16], 0.024, rimBright);
-  } else if (modelId === 'bmw_5' || modelId === 'audi_a6') {
-    addSpokes(5, [-0.11, 0.11], 0.024, rimBright);
-  } else {
-    // Volvo S60 crisp Y-spoke
-    addSpokes(5, [-0.14, 0.14], 0.026, rimBright);
-  }
-
-  // Ventilated brake rotor & visible caliper peeking behind spokes!
-  const disc = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.48, radius * 0.48, width * 0.46, 22),
-    new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.42, metalness: 0.78 })
-  );
-  disc.rotation.z = Math.PI / 2;
-  g.add(disc);
-
-  const caliper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.62, radius * 0.24, radius * 0.18), caliperMat);
-  caliper.position.set(0, radius * 0.2, radius * 0.34);
-  g.add(caliper);
-
-  // Center cap badge
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.15, radius * 0.15, width + 0.034, 16), rimBlack);
-  hub.rotation.z = Math.PI / 2;
-  g.add(hub);
-  const capRing = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.11, radius * 0.11, width + 0.038, 16), rimBright);
-  capRing.rotation.z = Math.PI / 2;
-  g.add(capRing);
-
-  return g;
-}
-
-function createDoorHandle(paintMat: THREE.Material): THREE.Group {
-  const g = new THREE.Group();
-  const bar = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.14, 4, 8), paintMat);
-  bar.rotation.x = Math.PI / 2;
-  g.add(bar);
-  return g;
-}
-
-function createHexShape(topW: number, botW: number, h: number): THREE.Shape {
-  const s = new THREE.Shape();
-  const ht = topW * 0.5;
-  const hb = botW * 0.5;
-  const hh = h * 0.5;
-  s.moveTo(-ht, hh);
-  s.lineTo(ht, hh);
-  s.lineTo(Math.max(ht, hb) * 1.05, 0);
-  s.lineTo(hb, -hh);
-  s.lineTo(-hb, -hh);
-  s.lineTo(-Math.max(ht, hb) * 1.05, 0);
-  s.closePath();
-  return s;
-}
-
 function createSculptedHand(side: -1 | 1): THREE.Group {
   const g = new THREE.Group();
   const skinMat = new THREE.MeshStandardMaterial({ color: '#d7a078', roughness: 0.64, metalness: 0.04 });
@@ -332,466 +139,27 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const paintMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(initialPaintHex),
-    metalness: 0.56,
-    roughness: 0.18,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
-  });
-  const paintMaterials = [paintMat];
+  let currentPaintHex = initialPaintHex;
+  let disposed = false;
+  let loadedGlb: GlbCarInstance | null = null;
 
-  const trimMat = new THREE.MeshStandardMaterial({ color: '#14171f', roughness: 0.55, metalness: 0.3 });
-  const carbonMat = new THREE.MeshStandardMaterial({ color: '#1c222d', roughness: 0.36, metalness: 0.48 });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: '#0b1426',
-    roughness: 0.04,
-    metalness: 0.42,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-  });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.16, metalness: 0.94 });
+  const paintMaterials: THREE.MeshPhysicalMaterial[] = [];
 
-  const modelId: CarModelId = spec.id;
   const isSuv = spec.bodyStyle === 'suv';
   const w = spec.width;
   const l = spec.length;
-  const wheelR = spec.wheelRadius;
-  const wheelW = isSuv ? 0.27 : modelId === 'supra' ? 0.28 : 0.25;
 
-  const matteCladMat = new THREE.MeshStandardMaterial({ color: '#181b21', roughness: 0.85, metalness: 0.08 });
   const trimPiano = new THREE.MeshStandardMaterial({ color: '#0f131a', roughness: 0.18, metalness: 0.55 });
-  const silverSkidMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.34, metalness: 0.72 });
-  const blackMeshMat = new THREE.MeshStandardMaterial({
-    map: buildMeshGrilleTexture('diamond'),
-    color: '#ffffff',
-    roughness: 0.68,
-    metalness: 0.25,
-  });
-  const honeycombMat = new THREE.MeshStandardMaterial({
-    map: buildMeshGrilleTexture('honeycomb'),
-    color: '#ffffff',
-    roughness: 0.72,
-    metalness: 0.25,
-  });
-  const slatsMat = new THREE.MeshStandardMaterial({
-    map: buildMeshGrilleTexture('slats'),
-    color: '#ffffff',
-    roughness: 0.35,
-    metalness: 0.75,
-  });
-  const plateMat = new THREE.MeshStandardMaterial({
-    map: buildPlateTexture(),
-    roughness: 0.45,
-    metalness: 0.1,
-  });
+  const wheels: THREE.Group[] = [];
+  const frontWheelPivots: THREE.Group[] = [];
 
-  // ========== CALCULUS-SCULPTED MODEL-ACCURATE EXTERIOR ==========
-  const { geometry: bodyGeo, profile: bodyProfile } = buildLoftedCarGeometry({
-    length: l,
-    width: w,
-    height: spec.height,
-    bodyStyle: spec.bodyStyle,
-    modelId,
-    uSegments: 68,
-    vSegments: 50,
-    multiMaterial: true,
-    wheelRadius: wheelR,
-  });
-  const sculptedBody = new THREE.Mesh(bodyGeo, [paintMat, glassMat]);
-  sculptedBody.castShadow = true;
-  sculptedBody.receiveShadow = true;
-  bodyGroup.add(sculptedBody);
-
-  // Sample exact body surface stations for flush attachment of grilles, lights, trim & mirrors
-  const frontZ = -l * 0.5 + bodyProfile.wheelZFront * l;
-  const rearZ = -l * 0.5 + bodyProfile.wheelZRear * l;
-  const noseAtt = sampleBodyAttachment(bodyProfile, -l * 0.492);
-  const headAtt = sampleBodyAttachment(bodyProfile, -l * 0.468);
-  const mirrorZ = modelId === 'supra' ? -0.18 : -0.58;
-  const mirrorAtt = sampleBodyAttachment(bodyProfile, mirrorZ);
-  const tailAtt = sampleBodyAttachment(bodyProfile, l * 0.49);
-  const sideMidAtt = sampleBodyAttachment(bodyProfile, 0);
-  const roofAtt = sampleBodyAttachment(bodyProfile, l * 0.12);
-
-  // Side skirts / SUV matte cladding / chrome strips, wheel arches, mirrors & door handles
-  for (const side of [-1, 1]) {
-    if (modelId === 'rav4') {
-      // Rugged RAV4 black lower door cladding + trapezoidal wheel-arch cladding + roof rails!
-      const doorClad = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.17, l * 0.46), matteCladMat);
-      doorClad.position.set(side * (sideMidAtt.halfW * 0.98), sideMidAtt.bottomY + 0.085, 0);
-      bodyGroup.add(doorClad);
-
-      for (const wz of [frontZ, rearZ]) {
-        const archClad = new THREE.Mesh(
-          new THREE.TorusGeometry(wheelR + 0.048, 0.046, 8, 18, Math.PI * 1.05),
-          matteCladMat
-        );
-        archClad.rotation.y = Math.PI / 2;
-        archClad.rotation.z = -0.025;
-        archClad.position.set(side * (w * 0.495), wheelR + 0.02, wz);
-        bodyGroup.add(archClad);
-      }
-
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, l * 0.42), matteCladMat);
-      rail.position.set(side * (w * 0.34), spec.height + 0.03, l * 0.08);
-      bodyGroup.add(rail);
-    } else if (modelId === 'volvo_xc60') {
-      // XC60 lower dark rocker + crisp chrome door strip + silver roof rails
-      const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.11, l * 0.46), matteCladMat);
-      rocker.position.set(side * (sideMidAtt.halfW * 0.975), sideMidAtt.bottomY + 0.055, 0);
-      bodyGroup.add(rocker);
-
-      const chromeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.032, l * 0.44), chromeMat);
-      chromeStrip.position.set(side * (sideMidAtt.halfW * 1.005), sideMidAtt.bottomY + 0.145, 0);
-      bodyGroup.add(chromeStrip);
-
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.048, l * 0.42), silverSkidMat);
-      rail.position.set(side * (w * 0.35), spec.height + 0.024, l * 0.07);
-      bodyGroup.add(rail);
-    } else if (modelId === 'bmw_7') {
-      // Signature BMW 7 Series chrome L-shaped "hockey-stick" side trim!
-      const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.028, l * 0.48), chromeMat);
-      hBar.position.set(side * (sideMidAtt.halfW * 1.005), sideMidAtt.bottomY + 0.14, l * 0.03);
-      bodyGroup.add(hBar);
-      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.24, 0.032), chromeMat);
-      vBar.position.set(side * (sideMidAtt.halfW * 1.005), sideMidAtt.bottomY + 0.25, frontZ + wheelR + 0.18);
-      bodyGroup.add(vBar);
-    } else if (modelId === 'bmw_5') {
-      // M550i side skirt + silver front fender air breather
-      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.068, l * 0.46), trimMat);
-      skirt.position.set(side * (sideMidAtt.halfW * 0.975), sideMidAtt.bottomY + 0.035, 0);
-      bodyGroup.add(skirt);
-
-      const breather = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.15, 0.055), silverSkidMat);
-      breather.position.set(side * (sideMidAtt.halfW * 1.0), sideMidAtt.bottomY + 0.22, frontZ + wheelR + 0.16);
-      breather.rotation.x = 0.28;
-      bodyGroup.add(breather);
-    } else if (modelId === 'supra') {
-      // GR Supra black aero side skirt, deep side door intake scoop & hood fender vent!
-      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, l * 0.42), carbonMat);
-      skirt.position.set(side * (sideMidAtt.halfW * 0.985), sideMidAtt.bottomY + 0.038, 0.08);
-      bodyGroup.add(skirt);
-
-      const doorScoop = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.22, 0.26), matteCladMat);
-      doorScoop.position.set(side * (sideMidAtt.halfW * 0.96), sideMidAtt.beltY - 0.18, 0.56);
-      doorScoop.rotation.y = side * -0.18;
-      doorScoop.rotation.z = side * 0.12;
-      bodyGroup.add(doorScoop);
-
-      const fenderVent = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.018, 0.34), matteCladMat);
-      fenderVent.position.set(side * (w * 0.37), 0.74, -l * 0.16);
-      fenderVent.rotation.y = side * 0.25;
-      bodyGroup.add(fenderVent);
-    } else {
-      // Clean sculpted side skirt (Camry / Volvo S60 / S90 / Audi A6)
-      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.062, l * 0.46), trimMat);
-      skirt.position.set(side * (sideMidAtt.halfW * 0.97), sideMidAtt.bottomY + 0.032, 0);
-      bodyGroup.add(skirt);
-      if (modelId === 'volvo_s90' || modelId === 'audi_a6') {
-        const chromeRocker = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.022, l * 0.44), chromeMat);
-        chromeRocker.position.set(side * (sideMidAtt.halfW * 1.0), sideMidAtt.bottomY + 0.095, 0);
-        bodyGroup.add(chromeRocker);
-      }
-    }
-
-    // Flush aerodynamic door mirrors (painted cap; black cap on Supra just like Ref Image 3!)
-    const mirrorCapMat = modelId === 'supra' ? carbonMat : paintMat;
-    const mArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.042, 0.08), trimMat);
-    mArm.position.set(side * (mirrorAtt.halfW * 0.91), mirrorAtt.beltY + 0.04, mirrorZ);
-    bodyGroup.add(mArm);
-
-    const mCap = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), mirrorCapMat);
-    mCap.scale.set(1.12, 0.56, 0.72);
-    mCap.position.set(side * (mirrorAtt.halfW + 0.065), mirrorAtt.beltY + 0.06, mirrorZ + 0.02);
-    bodyGroup.add(mCap);
-
-    // Sculpted painted door handles (2 on Supra coupe, 4 on sedans & SUVs)
-    const handleStations = modelId === 'supra' ? [0.22] : [-0.22, 0.68];
-    for (const hz of handleStations) {
-      const hAtt = sampleBodyAttachment(bodyProfile, hz);
-      const handle = createDoorHandle(paintMat);
-      handle.position.set(side * (hAtt.halfW * 1.008), hAtt.beltY - 0.12, hz);
-      bodyGroup.add(handle);
-    }
-
-    // Inner dark wheel-arch liners tucked cleanly behind the custom alloy wheels
-    for (const wz of [frontZ, rearZ]) {
-      const well = new THREE.Mesh(new THREE.CylinderGeometry(wheelR + 0.036, wheelR + 0.036, 0.34, 20), trimMat);
-      well.rotation.z = Math.PI / 2;
-      well.position.set(side * (w * 0.38), wheelR + 0.02, wz);
-      bodyGroup.add(well);
-    }
-  }
-
-  // Roof shark-fin antenna for realism!
-  const sharkFin = new THREE.Mesh(
-    new THREE.ConeGeometry(0.045, 0.13, 4),
-    modelId === 'supra' ? carbonMat : paintMat
-  );
-  sharkFin.scale.set(0.55, 1, 1.85);
-  sharkFin.position.set(0, roofAtt.roofY + 0.055, l * 0.24);
-  sharkFin.rotation.x = -0.35;
-  bodyGroup.add(sharkFin);
-
-  // ========== MODEL-SPECIFIC FRONT FASCIA, GRILLES & BADGES ==========
-  const frontFaceZ = -l * 0.498;
-  const grilleY = (noseAtt.bottomY + noseAtt.beltY) * 0.56;
-
-  if (modelId === 'camry') {
-    // Camry XV80: wide diamond-mesh lower intake + slim black upper slot + boomerang ducts
-    const lowerGrille = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(createHexShape(noseAtt.halfW * 1.24, noseAtt.halfW * 1.56, 0.24), { depth: 0.07, bevelEnabled: false }),
-      blackMeshMat
-    );
-    lowerGrille.position.set(0, noseAtt.bottomY + 0.15, frontFaceZ - 0.02);
-    bodyGroup.add(lowerGrille);
-
-    const upperSlot = new THREE.Mesh(new THREE.BoxGeometry(noseAtt.halfW * 1.32, 0.055, 0.08), matteCladMat);
-    upperSlot.position.set(0, noseAtt.beltY - 0.03, frontFaceZ);
-    bodyGroup.add(upperSlot);
-
-    const emblem = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.01, 8, 20), chromeMat);
-    emblem.scale.set(1.42, 0.92, 1);
-    emblem.position.set(0, noseAtt.beltY + 0.02, frontFaceZ + 0.02);
-    emblem.rotation.x = -0.45;
-    bodyGroup.add(emblem);
-  } else if (modelId === 'rav4') {
-    // RAV4 XA50: bold hexagonal black grille + horizontal bars + silver skid plate + fog housings
-    const ravGrille = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(createHexShape(noseAtt.halfW * 0.94, noseAtt.halfW * 1.18, 0.30), { depth: 0.08, bevelEnabled: true, bevelSize: 0.01, bevelThickness: 0.01 }),
-      matteCladMat
-    );
-    ravGrille.position.set(0, grilleY + 0.04, frontFaceZ - 0.02);
-    bodyGroup.add(ravGrille);
-
-    const lowerIntake = new THREE.Mesh(new THREE.BoxGeometry(noseAtt.halfW * 1.28, 0.12, 0.08), matteCladMat);
-    lowerIntake.position.set(0, noseAtt.bottomY + 0.14, frontFaceZ - 0.01);
-    bodyGroup.add(lowerIntake);
-
-    const skidPlate = new THREE.Mesh(new THREE.BoxGeometry(noseAtt.halfW * 1.14, 0.085, 0.14), silverSkidMat);
-    skidPlate.position.set(0, noseAtt.bottomY + 0.04, frontFaceZ + 0.01);
-    skidPlate.rotation.x = 0.25;
-    bodyGroup.add(skidPlate);
-
-    for (const side of [-1, 1]) {
-      const fogBezel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), matteCladMat);
-      fogBezel.position.set(side * (noseAtt.halfW * 0.72), noseAtt.bottomY + 0.24, frontFaceZ + 0.04);
-      fogBezel.rotation.y = side * -0.26;
-      bodyGroup.add(fogBezel);
-    }
-    const blueBadge = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 8, 20), new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.45 }));
-    blueBadge.scale.set(1.42, 0.92, 1);
-    blueBadge.position.set(0, grilleY + 0.07, frontFaceZ - 0.04);
-    bodyGroup.add(blueBadge);
-  } else if (modelId === 'supra') {
-    // GR Supra A90: twin huge lower side mesh air intakes + central splitter + aero side winglets
-    const centerScoop = new THREE.Mesh(new THREE.BoxGeometry(noseAtt.halfW * 0.56, 0.14, 0.10), honeycombMat);
-    centerScoop.position.set(0, noseAtt.bottomY + 0.09, frontFaceZ - 0.01);
-    bodyGroup.add(centerScoop);
-
-    const splitter = new THREE.Mesh(new THREE.BoxGeometry(noseAtt.halfW * 2.04, 0.048, 0.26), carbonMat);
-    splitter.position.set(0, noseAtt.bottomY - 0.015, frontFaceZ + 0.08);
-    bodyGroup.add(splitter);
-
-    for (const side of [-1, 1]) {
-      const sideIntake = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.155, 0.1), honeycombMat);
-      sideIntake.position.set(side * (noseAtt.halfW * 0.62), noseAtt.bottomY + 0.1, frontFaceZ + 0.03);
-      sideIntake.rotation.y = side * -0.28;
-      bodyGroup.add(sideIntake);
-
-      const winglet = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.18), carbonMat);
-      winglet.position.set(side * (noseAtt.halfW * 0.98), noseAtt.bottomY + 0.06, frontFaceZ + 0.08);
-      bodyGroup.add(winglet);
-    }
-
-    const emblem = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.01, 8, 20), chromeMat);
-    emblem.scale.set(1.42, 0.92, 1);
-    emblem.position.set(0, noseAtt.beltY + 0.02, frontFaceZ + 0.05);
-    emblem.rotation.x = -0.5;
-    bodyGroup.add(emblem);
-  } else if (modelId === 'audi_a6') {
-    // Audi A6 C8: iconic HUGE hexagonal Singleframe chrome horizontal-slat grille + 4 interlocking chrome rings!
-    const frameGeo = new THREE.ExtrudeGeometry(createHexShape(noseAtt.halfW * 1.18, noseAtt.halfW * 0.96, 0.34), { depth: 0.065, bevelEnabled: true, bevelSize: 0.016, bevelThickness: 0.012 });
-    const frame = new THREE.Mesh(frameGeo, chromeMat);
-    frame.position.set(0, grilleY - 0.02, frontFaceZ - 0.02);
-    bodyGroup.add(frame);
-
-    const innerGeo = new THREE.ExtrudeGeometry(createHexShape(noseAtt.halfW * 1.10, noseAtt.halfW * 0.89, 0.295), { depth: 0.072, bevelEnabled: false });
-    const inner = new THREE.Mesh(innerGeo, slatsMat);
-    inner.position.set(0, grilleY - 0.02, frontFaceZ - 0.026);
-    bodyGroup.add(inner);
-
-    // Iconic Four Interlocking Chrome Rings!
-    for (let r = 0; r < 4; r++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 8, 20), chromeMat);
-      ring.position.set((r - 1.5) * 0.046, grilleY + 0.085, frontFaceZ - 0.055);
-      bodyGroup.add(ring);
-    }
-
-    for (const side of [-1, 1]) {
-      const intake = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.09), honeycombMat);
-      intake.position.set(side * (noseAtt.halfW * 0.78), noseAtt.bottomY + 0.12, frontFaceZ + 0.05);
-      intake.rotation.y = side * -0.26;
-      bodyGroup.add(intake);
-    }
-  } else if (modelId === 'bmw_5' || modelId === 'bmw_7') {
-    // BMW 5 Series (sporty kidney) & BMW 7 Series (towering extra-tall chrome vertical kidney!)
-    const is7 = modelId === 'bmw_7';
-    const kW = is7 ? 0.34 : 0.28;
-    const kH = is7 ? 0.31 : 0.20;
-    const kY = is7 ? grilleY + 0.04 : grilleY + 0.03;
-
-    for (const side of [-1, 1]) {
-      const frame = new THREE.Mesh(
-        new THREE.ExtrudeGeometry(createRoundedRectShape(kW, kH, 0.045), { depth: 0.055, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.012 }),
-        chromeMat
-      );
-      frame.position.set(side * (kW * 0.54), kY, frontFaceZ - 0.025);
-      bodyGroup.add(frame);
-
-      const darkCore = new THREE.Mesh(
-        new THREE.ExtrudeGeometry(createRoundedRectShape(kW * 0.84, kH * 0.84, 0.035), { depth: 0.062, bevelEnabled: false }),
-        matteCladMat
-      );
-      darkCore.position.set(side * (kW * 0.54), kY, frontFaceZ - 0.032);
-      bodyGroup.add(darkCore);
-
-      // Crisp vertical BMW kidney slats (chrome on 7 Series, dark gloss on 5 Series M550i!)
-      const slatCount = is7 ? 7 : 6;
-      for (let s = 0; s < slatCount; s++) {
-        const sx = (s / (slatCount - 1) - 0.5) * kW * 0.66;
-        const slat = new THREE.Mesh(
-          new THREE.BoxGeometry(0.011, kH * 0.78, 0.066),
-          is7 ? chromeMat : trimMat
-        );
-        slat.position.set(side * (kW * 0.54) + sx, kY, frontFaceZ - 0.034);
-        bodyGroup.add(slat);
-      }
-
-      // Lower bumper air intake
-      const intake = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.09), is7 ? trimMat : honeycombMat);
-      intake.position.set(side * (noseAtt.halfW * 0.68), noseAtt.bottomY + 0.11, frontFaceZ + 0.04);
-      intake.rotation.y = side * -0.22;
-      bodyGroup.add(intake);
-      if (is7) {
-        const chromeTrim = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.02, 0.1), chromeMat);
-        chromeTrim.position.set(side * (noseAtt.halfW * 0.68), noseAtt.bottomY + 0.055, frontFaceZ + 0.04);
-        chromeTrim.rotation.y = side * -0.22;
-        bodyGroup.add(chromeTrim);
-      }
-    }
-    const bmwRoundel = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.038, 0.038, 0.016, 20),
-      new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.25, metalness: 0.5 })
-    );
-    bmwRoundel.rotation.x = Math.PI / 2 - 0.5;
-    bmwRoundel.position.set(0, kY + kH * 0.5 + 0.055, frontFaceZ + 0.035);
-    bodyGroup.add(bmwRoundel);
-  } else {
-    // Volvo family (XC60 / S60 / S90): iconic rectangular grille + diagonal chrome slash & Iron Mark!
-    const isSporty = modelId === 'volvo_s60';
-    const gW = isSuv ? 0.88 : 0.82;
-    const gH = isSuv ? 0.28 : 0.22;
-    const gY = isSuv ? grilleY + 0.04 : grilleY + 0.02;
-
-    const frame = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(createRoundedRectShape(gW, gH, 0.035), { depth: 0.055, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.01 }),
-      isSporty ? trimPiano : chromeMat
-    );
-    frame.position.set(0, gY, frontFaceZ - 0.025);
-    bodyGroup.add(frame);
-
-    const core = new THREE.Mesh(
-      new THREE.BoxGeometry(gW * 0.9, gH * 0.84, 0.064),
-      isSporty ? honeycombMat : matteCladMat
-    );
-    core.position.set(0, gY, frontFaceZ - 0.03);
-    bodyGroup.add(core);
-
-    if (!isSporty) {
-      for (let s = 0; s < 11; s++) {
-        const sx = (s / 10 - 0.5) * gW * 0.8;
-        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.011, gH * 0.78, 0.068), chromeMat);
-        slat.position.set(sx, gY, frontFaceZ - 0.032);
-        bodyGroup.add(slat);
-      }
-    }
-
-    // Iconic Volvo diagonal chrome slash + circular emblem!
-    const slash = new THREE.Mesh(new THREE.BoxGeometry(gW * 0.62, 0.016, 0.072), chromeMat);
-    slash.rotation.z = -0.32;
-    slash.position.set(0, gY, frontFaceZ - 0.035);
-    bodyGroup.add(slash);
-
-    const ironMark = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.01, 8, 20), chromeMat);
-    ironMark.position.set(0, gY, frontFaceZ - 0.065);
-    bodyGroup.add(ironMark);
-
-    const lowerIntake = new THREE.Mesh(new THREE.BoxGeometry(noseAtt.halfW * 1.48, 0.10, 0.08), matteCladMat);
-    lowerIntake.position.set(0, noseAtt.bottomY + 0.11, frontFaceZ - 0.01);
-    bodyGroup.add(lowerIntake);
-  }
-
-  // Front license plate mounted neatly below grille
-  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.10, 0.025), plateMat);
-  frontPlate.position.set(0, noseAtt.bottomY + 0.16, frontFaceZ - 0.055);
-  bodyGroup.add(frontPlate);
-
-  // ========== MODEL-SPECIFIC LED HEADLIGHT SIGNATURES ==========
-  const headMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    emissive: modelId === 'bmw_7' ? '#bfdbfe' : '#e0f2fe',
-    emissiveIntensity: 2.1,
-    roughness: 0.08,
-  });
-  const drlMat = new THREE.MeshBasicMaterial({
-    color: modelId === 'bmw_7' ? '#60a5fa' : '#f8fafc',
-  });
-  const isVolvo = modelId === 'volvo_s60' || modelId === 'volvo_xc60' || modelId === 'volvo_s90';
+  // Dynamic headlight beams & spotlights (repositioned flush to GLB bounds on load)
   const headlightSpots: THREE.SpotLight[] = [];
   const headlightCones: THREE.Mesh[] = [];
-
   for (const side of [-1, 1]) {
-    const hx = side * (headAtt.halfW * 0.68);
-    const hy = isSuv ? headAtt.beltY - 0.08 : headAtt.beltY - 0.045;
-    const hz = -l * 0.47;
-
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(isVolvo ? 0.36 : 0.38, isSuv ? 0.095 : 0.072, 0.13), headMat);
-    hl.position.set(hx, hy, hz);
-    hl.rotation.y = side * -0.28;
-    hl.rotation.z = side * (modelId === 'camry' || modelId === 'supra' ? 0.12 : 0.04);
-    bodyGroup.add(hl);
-
-    // Signature DRL accents!
-    if (isVolvo) {
-      // Iconic Thor's Hammer T-shaped DRL blade!
-      const stem = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.018, 0.145), drlMat);
-      stem.position.set(hx, hy, hz - 0.008);
-      stem.rotation.y = side * -0.28;
-      bodyGroup.add(stem);
-      const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.072, 0.145), drlMat);
-      hammerHead.position.set(hx - side * 0.11, hy, hz - 0.012);
-      hammerHead.rotation.y = side * -0.28;
-      bodyGroup.add(hammerHead);
-    } else if (modelId === 'bmw_5' || modelId === 'bmw_7') {
-      // Twin-L BMW angel-eye DRL rings!
-      for (const offset of [-0.085, 0.085]) {
-        const ring = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.016, 0.145), drlMat);
-        ring.position.set(hx + side * offset, hy - 0.022, hz - 0.008);
-        ring.rotation.y = side * -0.28;
-        bodyGroup.add(ring);
-      }
-    } else if (modelId === 'camry' || modelId === 'supra') {
-      // Razor-slim hammerhead / Supra lower-arc DRL!
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.016, 0.145), drlMat);
-      blade.position.set(hx, hy + (modelId === 'camry' ? 0.028 : -0.025), hz - 0.01);
-      blade.rotation.y = side * -0.28;
-      blade.rotation.z = side * 0.12;
-      bodyGroup.add(blade);
-    }
-
-    const coneGeo = new THREE.ConeGeometry(3.2, 24, 18, 1, true);
+    const hx = side * (w * 0.34);
+    const hy = isSuv ? 0.84 : 0.68;
+    const coneGeo = new THREE.ConeGeometry(3.2, 24, 16, 1, true);
     coneGeo.rotateX(-Math.PI / 2);
     const coneMat = new THREE.MeshBasicMaterial({
       color: '#dbeafe',
@@ -814,98 +182,31 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
     headlightSpots.push(spot);
   }
 
-  // ========== MODEL-SPECIFIC REAR FASCIA, TAILLIGHTS & EXHAUSTS ==========
-  const diffuser = new THREE.Mesh(
-    new THREE.BoxGeometry(tailAtt.halfW * 1.62, isSuv ? 0.22 : 0.16, 0.18),
-    modelId === 'rav4' ? silverSkidMat : modelId === 'supra' ? carbonMat : matteCladMat
-  );
-  diffuser.position.set(0, tailAtt.bottomY + 0.04, l * 0.484);
-  bodyGroup.add(diffuser);
-
-  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.10, 0.025), plateMat);
-  rearPlate.position.set(0, tailAtt.beltY - 0.26, l * 0.498);
-  bodyGroup.add(rearPlate);
-
-  // Sleek integrated ducktail lip on Supra ONLY (no bulky fake wing on luxury sedans/SUVs!)
-  if (modelId === 'supra') {
-    const f1Light = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.065, 0.04),
-      new THREE.MeshBasicMaterial({ color: '#ef4444' })
-    );
-    f1Light.position.set(0, tailAtt.bottomY + 0.045, l * 0.502);
-    bodyGroup.add(f1Light);
-  }
-
-  // Authentic LED Taillights matching each brand's rear signature!
+  // Dynamic brake light glow sprites & material list (bound strictly to real GLB taillights on load)
   const brakeLights: THREE.MeshStandardMaterial[] = [];
-  const tailMat = new THREE.MeshStandardMaterial({
-    color: '#ff1e3a',
-    emissive: '#ef4444',
-    emissiveIntensity: 1.85,
-    roughness: 0.14,
-  });
-  brakeLights.push(tailMat);
-
+  const brakeGlows: THREE.Sprite[] = [];
   for (const side of [-1, 1]) {
-    if (modelId === 'volvo_xc60') {
-      // Iconic Volvo XC60 tall vertical boomerang L-tail lamps!
-      const vertBar = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.42, 0.08), tailMat);
-      vertBar.position.set(side * (tailAtt.halfW * 0.80), tailAtt.beltY + 0.14, l * 0.468);
-      vertBar.rotation.x = 0.28;
-      bodyGroup.add(vertBar);
-      const horizFoot = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.08, 0.085), tailMat);
-      horizFoot.position.set(side * (tailAtt.halfW * 0.70), tailAtt.beltY - 0.05, l * 0.486);
-      bodyGroup.add(horizFoot);
-    } else if (modelId === 'volvo_s60' || modelId === 'volvo_s90') {
-      // Volvo iconic C-shaped sedan taillights!
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.045, 0.085), tailMat);
-      topBar.position.set(side * (tailAtt.halfW * 0.70), tailAtt.beltY - 0.03, l * 0.486);
-      bodyGroup.add(topBar);
-      const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.045, 0.085), tailMat);
-      botBar.position.set(side * (tailAtt.halfW * 0.70), tailAtt.beltY - 0.13, l * 0.486);
-      bodyGroup.add(botBar);
-      const outerStem = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.145, 0.085), tailMat);
-      outerStem.position.set(side * (tailAtt.halfW * 0.86), tailAtt.beltY - 0.08, l * 0.478);
-      bodyGroup.add(outerStem);
-    } else {
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, isSuv ? 0.095 : 0.078, 0.09), tailMat);
-      tl.position.set(side * (tailAtt.halfW * 0.68), tailAtt.beltY - 0.08, l * 0.488);
-      tl.rotation.y = side * 0.16;
-      bodyGroup.add(tl);
-    }
-
     const glow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowSprite,
         color: '#ff2b4a',
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.52,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
-    glow.scale.set(0.95, 0.42, 1);
-    glow.position.set(side * (tailAtt.halfW * 0.68), tailAtt.beltY - 0.08, l * 0.53);
+    glow.scale.set(0.92, 0.4, 1);
+    glow.position.set(side * (w * 0.34), isSuv ? 0.92 : 0.72, l * 0.52);
+    glow.visible = false;
     bodyGroup.add(glow);
+    brakeGlows.push(glow);
   }
 
-  // Signature full-width rear chrome/LED strip for BMW 7 Series & Audi A6
-  if (modelId === 'bmw_7' || modelId === 'audi_a6') {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(tailAtt.halfW * 1.08, 0.026, 0.065), modelId === 'bmw_7' ? tailMat : chromeMat);
-    bar.position.set(0, tailAtt.beltY - 0.08, l * 0.494);
-    bodyGroup.add(bar);
-  }
-
-  // Twin chrome exhausts + Nitro flame cones
+  // Twin Nitro flame cones (snapped flush to real GLB tail on load)
   const nitroFlames: THREE.Mesh[] = [];
-  const pipeRadius = modelId === 'supra' ? 0.072 : 0.056;
   for (const side of [-1, 1]) {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(pipeRadius, pipeRadius, 0.18, 16), chromeMat);
-    pipe.rotation.x = Math.PI / 2;
-    pipe.position.set(side * (modelId === 'supra' ? 0.42 : 0.46), tailAtt.bottomY + 0.015, l * 0.506);
-    bodyGroup.add(pipe);
-
-    const flameGeo = new THREE.ConeGeometry(0.082, 1.15, 12);
+    const flameGeo = new THREE.ConeGeometry(0.082, 1.15, 10);
     flameGeo.rotateX(Math.PI / 2);
     const flameMat = new THREE.MeshBasicMaterial({
       color: '#38bdf8',
@@ -915,29 +216,67 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
       depthWrite: false,
     });
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(side * (modelId === 'supra' ? 0.42 : 0.46), tailAtt.bottomY + 0.015, l * 0.5 + 0.62);
+    flame.position.set(side * 0.42, 0.28, l * 0.5 + 0.6);
     flame.visible = false;
     bodyGroup.add(flame);
     nitroFlames.push(flame);
   }
 
-  // Model-specific Wheels aligned to exact parametric wheel-arch stations!
-  const wheels: THREE.Group[] = [];
-  const frontWheelPivots: THREE.Group[] = [];
-  const wheelCoords: [number, number, boolean][] = [
-    [-w * 0.48, frontZ, true],
-    [w * 0.48, frontZ, true],
-    [-w * 0.48, rearZ, false],
-    [w * 0.48, rearZ, false],
-  ];
-  for (const [wx, wz, isFront] of wheelCoords) {
-    const wheel = createModelWheel(wheelR, wheelW, modelId);
-    const pivot = new THREE.Group();
-    pivot.position.set(wx, wheelR, wz);
-    pivot.add(wheel);
-    bodyGroup.add(pivot);
-    wheels.push(wheel);
-    if (isFront) frontWheelPivots.push(pivot);
+  // Paint material for subtle cockpit hood panel (matches real car paint!)
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(initialPaintHex),
+    metalness: 0.56,
+    roughness: 0.2,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.08,
+  });
+  paintMaterials.push(paintMat);
+
+  // Load ONLY the real-world GLB car model (old procedural exterior models completely removed!)
+  if (spec.glbUrl) {
+    instantiatePlayerCarGlb(spec, initialPaintHex)
+      .then((glb) => {
+        if (disposed) {
+          glb.dispose();
+          return;
+        }
+        loadedGlb = glb;
+        bodyGroup.add(glb.group);
+
+        // Bind Garage Paint selector directly to real GLB paint material(s) + cockpit hood
+        if (glb.paintMaterials.length > 0) {
+          for (const pm of glb.paintMaterials) {
+            pm.color.set(currentPaintHex);
+            paintMaterials.push(pm);
+          }
+        }
+        if (glb.brakeMaterials.length > 0) {
+          brakeLights.push(...glb.brakeMaterials);
+        }
+
+        const halfW = glb.width * 0.5;
+        const headY = THREE.MathUtils.clamp(glb.height * 0.45, 0.55, 1.05);
+        const tailY = THREE.MathUtils.clamp(glb.height * 0.52, 0.58, 1.12);
+        const exhY = Math.max(0.24, glb.bottomY + 0.24);
+        [-1, 1].forEach((side, idx) => {
+          if (headlightCones[idx]) {
+            headlightCones[idx].position.set(side * (halfW * 0.68), headY, glb.frontZ - 12);
+          }
+          if (headlightSpots[idx]) {
+            headlightSpots[idx].position.set(side * (halfW * 0.66), headY + 0.05, glb.frontZ + 0.15);
+          }
+          if (brakeGlows[idx]) {
+            brakeGlows[idx].position.set(side * (halfW * 0.68), tailY, glb.rearZ + 0.06);
+            brakeGlows[idx].visible = true;
+          }
+          if (nitroFlames[idx]) {
+            nitroFlames[idx].position.set(side * (halfW * 0.42), exhY, glb.rearZ + 0.58);
+          }
+        });
+      })
+      .catch((err) => {
+        console.warn(`GLB load failed for ${spec.id}:`, err);
+      });
   }
 
   // =========================================================================
@@ -1677,7 +1016,14 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
     hoodCameraLocal,
     updateGauges,
     setPaint: (hex: string) => {
-      paintMat.color.set(hex);
+      currentPaintHex = hex;
+      for (const pm of paintMaterials) {
+        pm.color.set(hex);
+      }
+    },
+    dispose: () => {
+      disposed = true;
+      loadedGlb?.dispose();
     },
     setRearMirrorTexture: (tex: THREE.Texture) => {
       rearMirrorMat.map = tex;

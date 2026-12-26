@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SoundEngine } from './audio';
 import { BIRD_PALETTES } from './birdBuilder';
 import { buildPlayerCar, type PlayerCarRig } from './carBuilder';
+import { preloadGlb } from './glbCarLoader';
 import { drawLocationPinTag, TAG_CANVAS_H, TAG_CANVAS_W } from './carTag';
 import { HOST_CLOSED_DEFAULT_MSG, MultiplayerClient, type MpMessage } from './multiplayer';
 import { OnlineRoom } from './onlineRoom';
@@ -87,6 +88,7 @@ export class GameEngine {
   private playerCar!: PlayerCarRig;
 
   private phase: GamePhase = 'menu';
+  private garagePreviewCarId: string | null = null;
   private rafId = 0;
   private lastTime = 0;
   private hudEmitAccum = 0;
@@ -119,7 +121,7 @@ export class GameEngine {
   private cameraShake = 0;
   private nearMissPunch = 0;
   private gaugeAccum = 1;
-  private mirrorFrameToggle = false;
+  private mirrorFrameTick = 0;
 
   // Cockpit windshield-wiper bird easter egg (arrives every 2 min, stays 10s, flies away clear of road view)
   private hoodBirdPhase: 'waiting' | 'arriving' | 'perched' | 'departing' = 'waiting';
@@ -185,8 +187,8 @@ export class GameEngine {
   private mpTrafficSendAccum = 0;
   private mpOpponentConnected = false;
   private mpOppName = 'FRIEND';
-  private mpOppCarId = 'camry';
-  private mpOppPaintHex = '#b87b4b';
+  private mpOppCarId = 'corolla_2005';
+  private mpOppPaintHex = '#263c5e';
   private mpOppXSmooth = LANE_CENTERS[3];
   private mpOppDist = 0;
   private mpOppDistSmooth = 0;
@@ -238,10 +240,10 @@ export class GameEngine {
     this.audio.setMuted(this.save.muted);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
@@ -251,26 +253,26 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(68, aspect, 0.12, 520);
     this.camera.rotation.order = 'YXZ';
 
-    // Live rearview mirror render target (2.67:1 aspect matching oval glass, horizontally flipped like a real mirror)
+    // Live rearview mirror render target (horizontally flipped like a real mirror, sized for crisp 60fps)
     // Far plane MUST exceed the sky dome radius (420) so the sky never clips to black!
-    this.mirrorTarget = new THREE.WebGLRenderTarget(320, 120, {
+    this.mirrorTarget = new THREE.WebGLRenderTarget(256, 96, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
     });
     this.mirrorTarget.texture.wrapS = THREE.RepeatWrapping;
     this.mirrorTarget.texture.repeat.x = -1;
     this.mirrorTarget.texture.offset.x = 1;
-    this.mirrorCamera = new THREE.PerspectiveCamera(42, 320 / 120, 0.6, 520);
+    this.mirrorCamera = new THREE.PerspectiveCamera(42, 256 / 96, 0.6, 520);
 
-    // Live left side-view mirror render target (2.09:1 aspect matching left door mirror glass)
-    this.sideMirrorTarget = new THREE.WebGLRenderTarget(256, 122, {
+    // Live left side-view mirror render target
+    this.sideMirrorTarget = new THREE.WebGLRenderTarget(192, 92, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
     });
     this.sideMirrorTarget.texture.wrapS = THREE.RepeatWrapping;
     this.sideMirrorTarget.texture.repeat.x = -1;
     this.sideMirrorTarget.texture.offset.x = 1;
-    this.sideMirrorCamera = new THREE.PerspectiveCamera(38, 256 / 122, 0.6, 520);
+    this.sideMirrorCamera = new THREE.PerspectiveCamera(38, 192 / 92, 0.6, 520);
 
     this.textures = createTextureBundle();
     this.world = new WorldSystem(this.scene, this.textures);
@@ -334,6 +336,8 @@ export class GameEngine {
     this.rebuildPlayerCar();
     this.applyEnvironmentAndTraffic();
     this.resetRunState();
+    // Preload lightweight auto-rickshaw traffic GLB in the background
+    preloadGlb('/models/auto_rickshaw.glb');
 
     // Seed ambient traffic behind menu for lively entrance
     for (let i = 0; i < 6; i++) {
@@ -349,17 +353,38 @@ export class GameEngine {
     return getCarById(this.save.selectedCarId);
   }
 
+  public getGaragePreviewCarId(): string {
+    return this.garagePreviewCarId ?? this.save.selectedCarId;
+  }
+
+  public previewCar(carId: string): void {
+    const car = CARS.find((c) => c.id === carId);
+    if (!car) return;
+    this.audio.unlock();
+    this.audio.playUiClick(740);
+    this.garagePreviewCarId = carId;
+    this.rebuildPlayerCar(carId);
+    this.emitHud();
+  }
+
+  public clearCarPreview(): void {
+    if (!this.garagePreviewCarId) return;
+    this.garagePreviewCarId = null;
+    this.rebuildPlayerCar();
+  }
+
   private getCurrentUpgrades(): CarUpgradeLevels {
     return this.save.upgrades[this.save.selectedCarId] ?? { engine: 0, handling: 0, brakes: 0, nitro: 0 };
   }
 
-  private getCurrentPaint(): string {
-    const spec = this.getCurrentCarSpec();
+  private getCurrentPaint(carId?: string): string {
+    const spec = carId ? getCarById(carId) : this.getCurrentCarSpec();
     return this.save.selectedPaint[spec.id] ?? spec.defaultColor;
   }
 
-  private rebuildPlayerCar(): void {
+  private rebuildPlayerCar(carIdOverride?: string): void {
     if (this.playerCar) {
+      this.playerCar.dispose?.();
       this.scene.remove(this.playerCar.root);
     }
     if (this.selfTagTex) {
@@ -370,8 +395,8 @@ export class GameEngine {
     this.selfTagCanvas = null;
     this.selfTagLastKey = '';
 
-    const spec = this.getCurrentCarSpec();
-    this.playerCar = buildPlayerCar(spec, this.getCurrentPaint(), this.textures.glowSprite);
+    const spec = carIdOverride ? getCarById(carIdOverride) : this.getCurrentCarSpec();
+    this.playerCar = buildPlayerCar(spec, this.getCurrentPaint(spec.id), this.textures.glowSprite);
     this.playerCar.setRearMirrorTexture(this.mirrorTarget.texture);
     this.playerCar.setSideMirrorTexture(this.sideMirrorTarget.texture);
 
@@ -674,10 +699,12 @@ export class GameEngine {
   public openGarage(): void {
     this.audio.unlock();
     this.audio.playUiClick(580);
+    this.garagePreviewCarId = null;
     this.phase = 'garage';
     this.traffic.clear();
     this.speedMps = 0;
     this.playerX = 0;
+    this.rebuildPlayerCar();
     this.playerCar.root.position.set(0, 0, 0);
     this.playerCar.root.rotation.set(0, 0, 0);
     this.updateCameraVisibility();
@@ -890,6 +917,7 @@ export class GameEngine {
 
   private clearOnlineCarPool(): void {
     for (const slot of this.onlineCarPool) {
+      slot.rig.dispose?.();
       this.scene.remove(slot.rig.root);
       slot.tagTex.dispose();
     }
@@ -925,6 +953,7 @@ export class GameEngine {
     let slot = this.onlineCarPool[index];
     if (!slot || slot.carId !== carId) {
       if (slot) {
+        slot.rig.dispose?.();
         this.scene.remove(slot.rig.root);
         slot.tagTex.dispose();
       }
@@ -1433,6 +1462,7 @@ export class GameEngine {
     let slot = this.mpCarPool[index];
     if (!slot || slot.carId !== carId) {
       if (slot) {
+        slot.rig.dispose?.();
         this.scene.remove(slot.rig.root);
         slot.tagTex.dispose();
       }
@@ -1446,6 +1476,7 @@ export class GameEngine {
 
   private removeOpponentCar(): void {
     for (const slot of this.mpCarPool) {
+      slot.rig.dispose?.();
       this.scene.remove(slot.rig.root);
       slot.tagTex.dispose();
     }
@@ -1613,6 +1644,7 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.playUiClick(520);
     this.clearInputs();
+    this.clearCarPreview();
     this.phase = 'menu';
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
     this.playerVx = 0;
@@ -1663,6 +1695,7 @@ export class GameEngine {
       this.audio.playUiClick(240);
       return false;
     }
+    this.garagePreviewCarId = null;
     this.rebuildPlayerCar();
     this.persist();
     this.emitHud();
@@ -1696,6 +1729,7 @@ export class GameEngine {
       this.save.ownedCars.push(carId);
     }
     this.save.selectedCarId = carId;
+    this.garagePreviewCarId = null;
     this.audio.playUpgrade();
     this.rebuildPlayerCar();
     this.persist();
@@ -1733,7 +1767,7 @@ export class GameEngine {
     } else {
       this.audio.playUiClick(740);
     }
-    this.save.selectedPaint[this.save.selectedCarId] = paint.hex;
+    this.save.selectedPaint[this.getGaragePreviewCarId()] = paint.hex;
     this.playerCar.setPaint(paint.hex);
     this.persist();
     this.emitHud();
@@ -1795,6 +1829,7 @@ export class GameEngine {
   public startRace(): void {
     this.audio.unlock();
     this.blurActiveButton();
+    this.clearCarPreview();
     if (this.mpActive) {
       this.mpActive = false;
       this.traffic.setSeed(null);
@@ -3186,33 +3221,33 @@ export class GameEngine {
   }
 
   private renderFrame(): void {
-    // Render DUAL LIVE MIRRORS (Top-Center Rearview + Left Side-View!) only in cockpit view.
-    // Alternate 1 mirror per frame (30fps each) + skip shadowMap re-render + hide distant tree birds -> HUGE FPS boost!
+    // Render DUAL LIVE MIRRORS (Top-Center Rearview + Left Side-View) in cockpit view at 1/4 cadence
+    // so main camera keeps locked 60fps while both mirrors stay smooth!
     if (this.playerCar.cockpitGroup.visible) {
-      const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
-      this.renderer.shadowMap.autoUpdate = false;
-      this.playerCar.cockpitGroup.visible = false;
-      this.world.setBirdsVisible(false);
+      this.mirrorFrameTick = (this.mirrorFrameTick + 1) & 3;
+      if (this.mirrorFrameTick === 0 || this.mirrorFrameTick === 2) {
+        const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+        this.renderer.shadowMap.autoUpdate = false;
+        this.playerCar.cockpitGroup.visible = false;
+        this.world.setBirdsVisible(false);
 
-      this.mirrorFrameToggle = !this.mirrorFrameToggle;
-      if (this.mirrorFrameToggle) {
-        // Center Rearview Mirror looking straight back down the highway
-        this.mirrorCamera.position.set(this.playerX, 1.36, 0.25);
-        this.mirrorCamera.lookAt(this.playerX, 1.38, 60);
-        this.renderer.setRenderTarget(this.mirrorTarget);
-        this.renderer.render(this.scene, this.mirrorCamera);
-      } else {
-        // Left Side-View Mirror placed right at outer mirror housing, looking straight back down left lane!
-        this.sideMirrorCamera.position.set(this.playerX - 0.98, 1.0, -0.45);
-        this.sideMirrorCamera.lookAt(this.playerX - 1.35, 1.12, 62);
-        this.renderer.setRenderTarget(this.sideMirrorTarget);
-        this.renderer.render(this.scene, this.sideMirrorCamera);
+        if (this.mirrorFrameTick === 0) {
+          this.mirrorCamera.position.set(this.playerX, 1.36, 0.25);
+          this.mirrorCamera.lookAt(this.playerX, 1.38, 60);
+          this.renderer.setRenderTarget(this.mirrorTarget);
+          this.renderer.render(this.scene, this.mirrorCamera);
+        } else {
+          this.sideMirrorCamera.position.set(this.playerX - 0.98, 1.0, -0.45);
+          this.sideMirrorCamera.lookAt(this.playerX - 1.35, 1.12, 62);
+          this.renderer.setRenderTarget(this.sideMirrorTarget);
+          this.renderer.render(this.scene, this.sideMirrorCamera);
+        }
+
+        this.renderer.setRenderTarget(null);
+        this.world.setBirdsVisible(true);
+        this.playerCar.cockpitGroup.visible = true;
+        this.renderer.shadowMap.autoUpdate = prevShadowAuto;
       }
-
-      this.renderer.setRenderTarget(null);
-      this.world.setBirdsVisible(true);
-      this.playerCar.cockpitGroup.visible = true;
-      this.renderer.shadowMap.autoUpdate = prevShadowAuto;
     }
 
     this.renderer.render(this.scene, this.camera);

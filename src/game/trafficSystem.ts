@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildLoftedCarGeometry, sampleBodyAttachment, type CompiledProfile } from './carMath';
+import { instantiateTrafficGlb } from './glbCarLoader';
 import { LANE_CENTERS, type EnvironmentTheme, type TrafficMode } from './types';
 
 export type TrafficKind = 'sedan' | 'suv' | 'coupe' | 'hatch' | 'truck' | 'bus' | 'rickshaw';
@@ -812,6 +813,19 @@ export class TrafficSystem {
       strap.position.set(side * 0.13, footY + 0.015, kneeZ - 0.01);
       puller.add(strap);
     }
+
+    // Swap in the real auto_rickshaw.glb model seamlessly when loaded (preserving glow sprites & flying physics!)
+    instantiateTrafficGlb('/models/auto_rickshaw.glb', VEHICLE_SPECS.rickshaw.l, Math.PI)
+      .then((glbRoot) => {
+        for (const child of [...g.children]) {
+          if (child instanceof THREE.Sprite) continue;
+          child.visible = false;
+        }
+        g.add(glbRoot);
+      })
+      .catch(() => {
+        // Keep procedural Dhaka rickshaw fallback if GLB fails to load
+      });
 
     const blinkerLeft = new THREE.MeshBasicMaterial({ color: '#451a03' });
     const blinkerRight = new THREE.MeshBasicMaterial({ color: '#451a03' });

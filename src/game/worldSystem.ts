@@ -177,7 +177,7 @@ export class WorldSystem {
     this.dirLight = new THREE.DirectionalLight('#fffbe8', 2.05);
     this.dirLight.position.set(-36, 62, -45);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(1024, 1024);
+    this.dirLight.shadow.mapSize.set(512, 512);
     this.dirLight.shadow.camera.near = 5;
     this.dirLight.shadow.camera.far = 160;
     const d = 34;

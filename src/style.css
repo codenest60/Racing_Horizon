@@ -569,7 +569,7 @@ html, body, #app, #canvas-root {
 }
 
 .garage-side {
-  width: min(404px, 100%);
+  width: min(442px, 100%);
   border-radius: 16px;
   padding: 16px;
   display: flex;
@@ -578,6 +578,9 @@ html, body, #app, #canvas-root {
   max-height: calc(100vh - 96px);
   overflow-y: auto;
 }
+.garage-section {
+  flex-shrink: 0;
+}
 
 .car-list {
   display: flex;
@@ -585,21 +588,25 @@ html, body, #app, #canvas-root {
   gap: 6px;
   max-height: 290px;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 4px;
+  flex-shrink: 0;
 }
 .car-item-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
   align-items: stretch;
+  min-width: 0;
 }
 .car-item-row.owned-row {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 .car-item-actions {
   display: flex;
   gap: 5px;
   align-items: stretch;
+  flex-shrink: 0;
 }
 .car-buy-btn {
   border: 1px solid rgba(250, 204, 21, 0.55);
@@ -642,6 +649,9 @@ html, body, #app, #canvas-root {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -649,13 +659,36 @@ html, body, #app, #canvas-root {
   color: var(--text);
   cursor: pointer;
   text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.car-item-meta {
+  min-width: 0;
+  overflow: hidden;
 }
 .car-item.selected {
   border-color: var(--accent);
   background: rgba(14, 165, 233, 0.22);
 }
-.car-item strong { display: block; font-size: 0.88rem; }
-.car-item small { color: var(--muted); font-size: 0.7rem; }
+.car-item.previewing {
+  border-color: rgba(250, 204, 21, 0.8);
+  background: rgba(250, 204, 21, 0.12);
+}
+.car-item strong,
+.car-item small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.car-item strong { font-size: 0.86rem; }
+.car-item small { color: var(--muted); font-size: 0.69rem; }
+.car-price.preview-tag {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #fde047;
+  flex-shrink: 0;
+}
 .car-price {
   font-size: 0.76rem;
   font-weight: 800;

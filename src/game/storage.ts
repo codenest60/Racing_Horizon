@@ -27,8 +27,8 @@ export function createDefaultSave(): SaveData {
     bestDistanceM: 0,
     bestCombo: 0,
     totalNearMisses: 0,
-    ownedCars: ['camry'],
-    selectedCarId: 'camry',
+    ownedCars: ['corolla_2005'],
+    selectedCarId: 'corolla_2005',
     upgrades: createDefaultUpgrades(),
     selectedPaint: createDefaultPaints(),
     unlockedPaints: ['crimson', 'cobalt', 'pearl'],
@@ -50,10 +50,19 @@ export function loadSave(): SaveData {
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const validIds = new Set<string>(CARS.map((c) => c.id));
     const legacyMap: Record<string, string> = {
-      gt86: 'camry',
-      apex_rs4: 'audi_a6',
-      valkyrie_v8: 'bmw_7',
-      phantom_gtx: 'supra',
+      gt86: 'corolla_2005',
+      camry: 'corolla_2005',
+      rav4: 'jeep_wrangler',
+      volvo_s60: 'corolla_2020',
+      volvo_xc60: 'jeep_wrangler',
+      volvo_s90: 'celsior',
+      apex_rs4: 'byd_seal',
+      audi_a6: 'byd_seal',
+      bmw_5: 'bmw_e34',
+      bmw_7: 'mercedes_s',
+      valkyrie_v8: 'mercedes_s',
+      phantom_gtx: 'gallardo',
+      supra: 'gallardo',
     };
     const migratedOwned = Array.isArray(parsed.ownedCars)
       ? Array.from(
@@ -64,9 +73,9 @@ export function loadSave(): SaveData {
           )
         )
       : [];
-    if (!migratedOwned.includes('camry')) migratedOwned.unshift('camry');
+    if (!migratedOwned.includes('corolla_2005')) migratedOwned.unshift('corolla_2005');
     const rawSelected = typeof parsed.selectedCarId === 'string' ? parsed.selectedCarId : '';
-    const mappedSelected = validIds.has(rawSelected) ? rawSelected : legacyMap[rawSelected] ?? 'camry';
+    const mappedSelected = validIds.has(rawSelected) ? rawSelected : legacyMap[rawSelected] ?? 'corolla_2005';
     const selectedCarId = migratedOwned.includes(mappedSelected) ? mappedSelected : migratedOwned[0];
 
     return {
