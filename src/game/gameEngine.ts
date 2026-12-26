@@ -3196,7 +3196,8 @@ export class GameEngine {
     this.nearMissPunch = Math.max(0, this.nearMissPunch - rawDt * 3.8);
 
     const speedRatio = THREE.MathUtils.clamp((this.speedMps * 3.6) / Math.max(100, topSpeedKmh), 0, 1.25);
-    const baseFov = this.save.camera === 'cockpit' ? 66 : this.save.camera === 'hood' ? 70 : 62;
+    const inGlbCockpit = this.save.camera === 'cockpit' && this.playerCar.hasGlbInterior;
+    const baseFov = inGlbCockpit ? 75 : this.save.camera === 'cockpit' ? 66 : this.save.camera === 'hood' ? 70 : 62;
     const targetFov = baseFov + speedRatio * 10 + (this.isNitroActive ? 7 : 0) + (this.isFocusActive ? -5 : 0) + this.nearMissPunch * 2.5;
     this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, rawDt * 5.5));
     this.camera.updateProjectionMatrix();
@@ -3225,14 +3226,20 @@ export class GameEngine {
   }
 
   private renderFrame(): void {
-    // Render DUAL LIVE MIRRORS (Top-Center Rearview + Left Side-View) in cockpit view at 1/4 cadence
-    // so main camera keeps locked 60fps while both mirrors stay smooth!
-    if (this.playerCar.cockpitGroup.visible) {
+    // Render DUAL LIVE MIRRORS (Top-Center Rearview + Left Side-View) for BOTH custom LHD cockpit
+    // AND real GLB cockpit interiors (at 1/4 cadence so main camera keeps locked 60fps)!
+    const isCockpitMode =
+      this.save.camera === 'cockpit' &&
+      (this.phase === 'playing' || this.phase === 'countdown' || this.phase === 'paused' || this.phase === 'gameover');
+    if (isCockpitMode) {
       this.mirrorFrameTick = (this.mirrorFrameTick + 1) & 3;
       if (this.mirrorFrameTick === 0 || this.mirrorFrameTick === 2) {
         const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+        const prevCockpitVis = this.playerCar.cockpitGroup.visible;
+        const prevBodyVis = this.playerCar.bodyGroup.visible;
         this.renderer.shadowMap.autoUpdate = false;
         this.playerCar.cockpitGroup.visible = false;
+        this.playerCar.bodyGroup.visible = false;
         this.world.setBirdsVisible(false);
 
         if (this.mirrorFrameTick === 0) {
@@ -3249,7 +3256,8 @@ export class GameEngine {
 
         this.renderer.setRenderTarget(null);
         this.world.setBirdsVisible(true);
-        this.playerCar.cockpitGroup.visible = true;
+        this.playerCar.cockpitGroup.visible = prevCockpitVis;
+        this.playerCar.bodyGroup.visible = prevBodyVis;
         this.renderer.shadowMap.autoUpdate = prevShadowAuto;
       }
     }

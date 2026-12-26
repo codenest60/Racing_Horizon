@@ -20,6 +20,8 @@ export interface GlbModelConfig {
   scaleLength?: number;
   /** Glass material patterns hidden/cleared when viewing from inside the GLB cockpit */
   glassMats?: string[];
+  /** Mirror material patterns converted into live planar-UV rearview / left side mirrors */
+  mirrorMats?: string[];
   /** Exact driver-eye local coordinates [x, y, z] inside the normalized GLB (enables real GLB cockpit!) */
   cockpitEye?: [number, number, number];
 }
@@ -33,9 +35,10 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     rotY: Math.PI,
     paintMats: ['dark blue mica metallic', 'paint1'],
     glassMats: ['translucent glass', 'translucent_glass', 'glass2', 'glass'],
+    mirrorMats: ['mirror'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.34, 1.24, -0.05],
+    cockpitEye: [-0.34, 1.28, -0.32],
   },
   corolla_2020: {
     rotY: Math.PI,
@@ -66,25 +69,27 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     glassMats: ['dark_glass', 'fl_glasses'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.36, 1.48, 0.12],
+    cockpitEye: [-0.36, 1.54, -0.18],
   },
   byd_seal: {
     rotY: Math.PI,
     paintMats: ['car_paint'],
     brakeMats: ['tail_light', 'red_emis'],
     glassMats: ['glass1'],
+    mirrorMats: ['mirror'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.36, 1.18, -0.02],
+    cockpitEye: [-0.36, 1.22, -0.32],
   },
   mercedes_s: {
     rotY: 0,
     paintMats: ['paint'],
     brakeMats: ['taillights', 'glass_taillights_red'],
     glassMats: ['window_glass'],
+    mirrorMats: ['chrome_mirror'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.36, 1.20, 0.08],
+    cockpitEye: [-0.36, 1.24, -0.26],
   },
   porsche_gt4: {
     rotY: Math.PI,
@@ -93,7 +98,7 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     glassMats: ['window_material'],
     hidePatterns: ['internal_ground_ao', 'shadow'],
     clearPaintMap: true,
-    cockpitEye: [-0.33, 1.03, 0.02],
+    cockpitEye: [-0.33, 1.08, -0.28],
   },
   gallardo: {
     rotY: Math.PI,
@@ -102,7 +107,7 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     glassMats: ['mmat_glass_004'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.35, 0.96, -0.10],
+    cockpitEye: [-0.35, 1.02, -0.38],
   },
 };
 
@@ -119,8 +124,11 @@ export interface GlbCarInstance {
   rearZ: number;  // positive (tail)
   bottomY: number;
   hasInterior: boolean;
+  hasLiveRearMirror: boolean;
+  hasLiveSideMirror: boolean;
   cockpitEye: THREE.Vector3 | null;
   setCockpitMode: (active: boolean) => void;
+  setMirrorMaterials: (rearMat: THREE.MeshBasicMaterial, sideMat: THREE.MeshBasicMaterial) => void;
   dispose: () => void;
 }
 
@@ -487,11 +495,64 @@ export async function instantiatePlayerCarGlb(
   const paintMaterials: THREE.MeshPhysicalMaterial[] = [];
   const brakeMaterials: THREE.MeshStandardMaterial[] = [];
   const glassMeshes: THREE.Mesh[] = [];
+  const mirrorOverlays: THREE.Mesh[] = [];
+  const leftMirrorGeos: THREE.BufferGeometry[] = [];
+  const centerMirrorGeos: THREE.BufferGeometry[] = [];
+  let rearMirrorOverlayMesh: THREE.Mesh | null = null;
+  let sideMirrorOverlayMesh: THREE.Mesh | null = null;
   const paintCache = new Map<string, THREE.MeshPhysicalMaterial>();
   const brakeCache = new Map<string, THREE.MeshStandardMaterial>();
   const lowerPaintPats = cfg.paintMats.map((s) => s.toLowerCase());
   const lowerBrakePats = (cfg.brakeMats ?? []).map((s) => s.toLowerCase());
   const lowerGlassPats = (cfg.glassMats ?? []).map((s) => s.toLowerCase());
+  const lowerMirrorPats = (cfg.mirrorMats ?? []).map((s) => s.toLowerCase());
+
+  // Helper: splits triangles belonging to the Left Side Mirror (x < -0.45) and
+  // Center Rearview Mirror (|x| <= 0.35, y > 0.85) with clean planar XY UVs [0..1]!
+  const extractMirrorIslands = (geo: THREE.BufferGeometry) => {
+    const pos = geo.attributes.position;
+    if (!pos || pos.count < 3) return;
+    const leftPos: number[] = [];
+    const centerPos: number[] = [];
+    for (let i = 0; i + 2 < pos.count; i += 3) {
+      const x0 = pos.getX(i), y0 = pos.getY(i), z0 = pos.getZ(i);
+      const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
+      const x2 = pos.getX(i + 2), y2 = pos.getY(i + 2), z2 = pos.getZ(i + 2);
+      const cx = (x0 + x1 + x2) / 3;
+      const cy = (y0 + y1 + y2) / 3;
+      if (cx < -0.45) {
+        leftPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+      } else if (Math.abs(cx) <= 0.35 && cy > 0.85) {
+        centerPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+      }
+    }
+    const buildPlanarGeo = (arr: number[]): THREE.BufferGeometry | null => {
+      if (arr.length < 9) return null;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < arr.length; i += 3) {
+        if (arr[i] < minX) minX = arr[i];
+        if (arr[i] > maxX) maxX = arr[i];
+        if (arr[i + 1] < minY) minY = arr[i + 1];
+        if (arr[i + 1] > maxY) maxY = arr[i + 1];
+      }
+      const dx = Math.max(1e-4, maxX - minX);
+      const dy = Math.max(1e-4, maxY - minY);
+      const uvs = new Float32Array((arr.length / 3) * 2);
+      for (let i = 0, u = 0; i < arr.length; i += 3, u += 2) {
+        uvs[u] = (arr[i] - minX) / dx;
+        uvs[u + 1] = (arr[i + 1] - minY) / dy;
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      out.computeVertexNormals();
+      return out;
+    };
+    const lg = buildPlanarGeo(leftPos);
+    if (lg) leftMirrorGeos.push(lg);
+    const cg = buildPlanarGeo(centerPos);
+    if (cg) centerMirrorGeos.push(cg);
+  };
 
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -515,6 +576,14 @@ export async function instantiatePlayerCarGlb(
       });
     if (isWindowGlass) {
       glassMeshes.push(obj);
+    }
+
+    // Extract real GLB mirror glass islands so we can display LIVE reflections inside them!
+    if (lowerMirrorPats.length > 0 && !Array.isArray(obj.material)) {
+      const mn = (obj.material?.name || '').toLowerCase();
+      if (lowerMirrorPats.some((p) => mn === p) && obj.geometry) {
+        extractMirrorIslands(obj.geometry);
+      }
     }
 
     const nextMats = mats.map((m) => {
@@ -554,6 +623,35 @@ export async function instantiatePlayerCarGlb(
   const shadowMesh = createContactShadowMesh(tpl.size.x, tpl.size.z);
   container.add(shadowMesh);
 
+  // Soft zero-shadow interior cabin fill light (ONLY enabled while inside GLB cockpit!)
+  // Illuminates dark leather/wood/steering wheel without any FPS cost!
+  let cabinLight: THREE.PointLight | null = null;
+  if (cfg.cockpitEye) {
+    cabinLight = new THREE.PointLight('#f1f5f9', 2.4, 2.4, 1.5);
+    cabinLight.position.set(cfg.cockpitEye[0] + 0.25, cfg.cockpitEye[1] + 0.12, cfg.cockpitEye[2] - 0.12);
+    cabinLight.visible = false;
+    container.add(cabinLight);
+  }
+
+  // Create live mirror overlay meshes from the GLB's own mirror geometry (hidden outside cockpit!)
+  const placeholderMirMat = new THREE.MeshBasicMaterial({ color: '#475569', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+  if (leftMirrorGeos.length > 0) {
+    const merged = leftMirrorGeos.length === 1 ? leftMirrorGeos[0] : (mergeGeometries(leftMirrorGeos, false) ?? leftMirrorGeos[0]);
+    sideMirrorOverlayMesh = new THREE.Mesh(merged, placeholderMirMat);
+    sideMirrorOverlayMesh.position.z = 0.005;
+    sideMirrorOverlayMesh.visible = false;
+    container.add(sideMirrorOverlayMesh);
+    mirrorOverlays.push(sideMirrorOverlayMesh);
+  }
+  if (centerMirrorGeos.length > 0) {
+    const merged = centerMirrorGeos.length === 1 ? centerMirrorGeos[0] : (mergeGeometries(centerMirrorGeos, false) ?? centerMirrorGeos[0]);
+    rearMirrorOverlayMesh = new THREE.Mesh(merged, placeholderMirMat);
+    rearMirrorOverlayMesh.position.z = 0.005;
+    rearMirrorOverlayMesh.visible = false;
+    container.add(rearMirrorOverlayMesh);
+    mirrorOverlays.push(rearMirrorOverlayMesh);
+  }
+
   return {
     group: container,
     paintMaterials,
@@ -567,17 +665,35 @@ export async function instantiatePlayerCarGlb(
     rearZ: tpl.box.max.z,
     bottomY: tpl.box.min.y,
     hasInterior: Boolean(cfg.cockpitEye),
+    hasLiveRearMirror: Boolean(rearMirrorOverlayMesh),
+    hasLiveSideMirror: Boolean(sideMirrorOverlayMesh),
     cockpitEye: cfg.cockpitEye ? new THREE.Vector3(...cfg.cockpitEye) : null,
     setCockpitMode: (active: boolean) => {
-      // Hide tinted window glass & baked contact shadow only when inside cockpit for crystal-clear road visibility
+      // Hide tinted window glass & baked contact shadow when inside cockpit for crystal-clear road visibility
       for (const gm of glassMeshes) {
         gm.visible = !active;
       }
       shadowMesh.visible = !active;
+      if (cabinLight) cabinLight.visible = active;
+      for (const mm of mirrorOverlays) {
+        mm.visible = active;
+      }
+    },
+    setMirrorMaterials: (rearMat: THREE.MeshBasicMaterial, sideMat: THREE.MeshBasicMaterial) => {
+      if (rearMirrorOverlayMesh) {
+        rearMat.side = THREE.DoubleSide;
+        rearMirrorOverlayMesh.material = rearMat;
+      }
+      if (sideMirrorOverlayMesh) {
+        sideMat.side = THREE.DoubleSide;
+        sideMirrorOverlayMesh.material = sideMat;
+      }
     },
     dispose: () => {
       for (const pm of paintMaterials) pm.dispose();
       for (const bm of brakeMaterials) bm.dispose();
+      for (const mm of mirrorOverlays) mm.geometry.dispose();
+      placeholderMirMat.dispose();
       shadowMesh.geometry.dispose();
       (shadowMesh.material as THREE.Material).dispose();
     },

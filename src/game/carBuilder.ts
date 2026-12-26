@@ -246,6 +246,7 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
           return;
         }
         loadedGlb = glb;
+        glb.setMirrorMaterials(rearMirrorMat, sideMirrorMat);
         glb.setCockpitMode(cockpitActive);
         bodyGroup.add(glb.group);
 
@@ -1025,6 +1026,7 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
     hasGlbInterior,
     setCockpitMode: (active: boolean) => {
       cockpitActive = active;
+      loadedGlb?.setMirrorMaterials(rearMirrorMat, sideMirrorMat);
       loadedGlb?.setCockpitMode(active);
     },
     updateGauges,
