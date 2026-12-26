@@ -1919,6 +1919,41 @@ export class TrafficSystem {
       g.add(bFront);
     }
 
+    // Swap real-world GLB models onto traffic vehicles (shared pre-merged GPU geometry + random paint tints!)
+    const glbChoice =
+      kind === 'sedan'
+        ? this.rand() < 0.55
+          ? { url: '/traffic_car/corolla_2020.glb', len: spec.l, rotY: Math.PI, paintMats: ['paint_color'] }
+          : { url: '/traffic_car/celsior.glb', len: spec.l, rotY: Math.PI, paintMats: ['racingaero03color00_body', 'racingaero02color04_bonnet'] }
+        : kind === 'hatch'
+        ? { url: '/traffic_car/mini_jcw.glb', len: spec.l, rotY: Math.PI, paintMats: ['mini_gpcarpaint'] }
+        : kind === 'coupe'
+        ? { url: '/traffic_car/porsche_taycan.glb', len: spec.l, rotY: Math.PI, paintMats: ['carpaint'] }
+        : kind === 'suv'
+        ? { url: '/traffic_car/jeep_trackhawk.glb', len: spec.l, rotY: Math.PI, paintMats: ['paint_material'] }
+        : kind === 'truck'
+        ? { url: '/traffic_car/tata_signa_truck.glb', len: spec.l, rotY: Math.PI, paintMats: [] }
+        : null;
+
+    if (glbChoice) {
+      instantiateTrafficGlb(
+        glbChoice.url,
+        glbChoice.len,
+        glbChoice.rotY,
+        glbChoice.paintMats.length > 0 ? { paintMats: glbChoice.paintMats, colorHex } : undefined
+      )
+        .then((glbRoot) => {
+          for (const child of [...g.children]) {
+            if (child instanceof THREE.Sprite) continue;
+            child.visible = false;
+          }
+          g.add(glbRoot);
+        })
+        .catch(() => {
+          // Keep procedural fallback if GLB fails to load
+        });
+    }
+
     return { group: g, wheels, blinkerLeft, blinkerRight, headGlows, tailGlows };
   }
 

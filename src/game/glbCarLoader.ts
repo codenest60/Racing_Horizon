@@ -40,20 +40,6 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     clearPaintMap: true,
     cockpitEye: [-0.34, 1.28, -0.32],
   },
-  corolla_2020: {
-    rotY: Math.PI,
-    paintMats: ['paint_color'],
-    hidePatterns: ['shadow', 'ground_ao'],
-    clearPaintMap: true,
-    // Exterior-only GLB (uses custom LHD cockpit fallback)
-  },
-  celsior: {
-    rotY: Math.PI,
-    paintMats: ['racingaero03color00_body', 'racingaero02color04_bonnet'],
-    hidePatterns: ['car_shadow', 'shadow', 'texblendobj'],
-    clearPaintMap: false,
-    // Exterior-only GLB (uses custom LHD cockpit fallback)
-  },
   bmw_e34: {
     rotY: 0,
     paintMats: ['body_paint'],
@@ -90,6 +76,24 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
     cockpitEye: [-0.36, 1.24, -0.26],
+  },
+  urus: {
+    rotY: Math.PI,
+    paintMats: ['paint_material'],
+    glassMats: ['window_material'],
+    hidePatterns: ['shadow', 'ground_ao'],
+    clearPaintMap: true,
+    cockpitEye: [-0.38, 1.38, -0.26],
+  },
+  lexus_lc500: {
+    rotY: Math.PI,
+    paintMats: ['csr2_carpaint'],
+    brakeMats: ['taillight', 'light_glass_red'],
+    glassMats: ['window', 'glassclear'],
+    mirrorMats: ['mirror'],
+    hidePatterns: ['shadow', 'ground_ao'],
+    clearPaintMap: true,
+    cockpitEye: [-0.34, 1.07, -0.26],
   },
   porsche_gt4: {
     rotY: Math.PI,
@@ -701,18 +705,49 @@ export async function instantiatePlayerCarGlb(
 }
 
 /**
- * Loads & instantiates a pre-merged traffic GLB (e.g. auto_rickshaw.glb).
+ * Loads & instantiates a pre-merged traffic GLB (e.g. corolla_2020.glb, indian_ricksha.glb).
+ * Optionally tints matching paint material(s) so traffic cars appear in varied highway colors!
  */
 export async function instantiateTrafficGlb(
   url: string,
   targetLength: number,
-  rotY = 0
+  rotY = 0,
+  tint?: { paintMats: string[]; colorHex: string },
+  hidePatterns?: string[]
 ): Promise<THREE.Group> {
   const tpl = await getOptimizedTemplate(
     `traffic:${url}:${targetLength}`,
     url,
-    { rotY, hidePatterns: ['shadow', 'ground_ao'] },
+    { rotY, hidePatterns: hidePatterns ?? ['shadow', 'ground_ao', 'texblendobj'] },
     targetLength
   );
-  return tpl.group.clone(true);
+  const root = tpl.group.clone(true);
+  if (tint && tint.paintMats.length > 0) {
+    const pats = tint.paintMats.map((s) => s.toLowerCase());
+    const clonedMats = new Map<string, THREE.Material>();
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const next = mats.map((m) => {
+        if (!m) return m;
+        const mn = (m.name || '').toLowerCase();
+        if (pats.some((p) => mn === p || mn.includes(p))) {
+          let cm = clonedMats.get(m.uuid);
+          if (!cm) {
+            const std = (m as THREE.MeshStandardMaterial).clone();
+            std.map = null;
+            std.color.set(tint.colorHex);
+            std.metalness = 0.45;
+            std.roughness = 0.28;
+            cm = std;
+            clonedMats.set(m.uuid, cm);
+          }
+          return cm;
+        }
+        return m;
+      });
+      obj.material = Array.isArray(obj.material) ? next : next[0];
+    });
+  }
+  return root;
 }

@@ -336,8 +336,13 @@ export class GameEngine {
     this.rebuildPlayerCar();
     this.applyEnvironmentAndTraffic();
     this.resetRunState();
-    // Preload lightweight indian_ricksha traffic GLB in the background
+    // Preload lightweight traffic GLBs in the background for instant highway flow
     preloadGlb('/models/indian_ricksha.glb');
+    preloadGlb('/traffic_car/corolla_2020.glb');
+    preloadGlb('/traffic_car/celsior.glb');
+    preloadGlb('/traffic_car/mini_jcw.glb');
+    preloadGlb('/traffic_car/porsche_taycan.glb');
+    preloadGlb('/traffic_car/tata_signa_truck.glb');
 
     // Seed ambient traffic behind menu for lively entrance
     for (let i = 0; i < 6; i++) {
