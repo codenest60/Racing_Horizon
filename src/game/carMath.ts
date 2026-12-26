@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { CarModelId } from './types';
 
 /**
  * Calculus-driven parametric surface library for aerodynamic vehicle bodies,
@@ -115,6 +116,8 @@ export interface CarProfileSpec {
   width: number;
   height: number;
   bodyStyle: 'coupe' | 'sedan' | 'muscle' | 'hyper' | 'hatch' | 'suv';
+  /** Optional real-world model ID for exact reference silhouette tuning */
+  modelId?: CarModelId;
   /** Longitudinal grid resolution (front-to-rear stations) */
   uSegments?: number;
   /** Circumferential cross-section resolution */
@@ -126,6 +129,7 @@ export interface CarProfileSpec {
 }
 
 interface CompiledProfile {
+  modelId?: CarModelId;
   length: number;
   halfL: number;
   halfW: number;
@@ -147,6 +151,8 @@ interface CompiledProfile {
   hoodDomeAmp: number;
   waistDipAmp: number;
   deckCrown: number;
+  doubleBubbleAmp?: number;
+  bPillarU?: number;
 }
 
 function compileProfile(spec: CarProfileSpec): CompiledProfile {
@@ -158,6 +164,300 @@ function compileProfile(spec: CarProfileSpec): CompiledProfile {
   // Front axle at -0.31*L -> u = 0.5 - 0.31 = 0.19; Rear axle at +0.31*L -> u = 0.81
   const wheelZFront = 0.19;
   const wheelZRear = 0.81;
+
+  // ========== EXACT REFERENCE-PHOTO SILHOUETTE PROFILES (9 GARAGE CARS) ==========
+  if (spec.modelId === 'camry') {
+    // Toyota Camry XV80 (Image 1): sleek fastback sedan, swooping nose, curved C-pillar
+    return {
+      modelId: 'camry', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.19, wheelZRear: 0.80,
+      uWindshieldStart: 0.29, uWindshieldTop: 0.45, uRearGlassTop: 0.68, uRearGlassEnd: 0.87,
+      bottomKeys: [
+        { u: 0.0, y: 0.23, m: -0.5 }, { u: 0.05, y: 0.18, m: 0.0 },
+        { u: 0.92, y: 0.19, m: 0.0 }, { u: 0.97, y: 0.26, m: 0.9 }, { u: 1.0, y: 0.34, m: 1.5 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.40, m: 3.1 }, { u: 0.035, y: 0.58, m: 1.8 },
+        { u: 0.14, y: 0.74, m: 0.62 }, { u: 0.29, y: 0.84, m: 0.28 },
+        { u: 0.58, y: 0.89, m: 0.18 }, { u: 0.84, y: 0.93, m: 0.05 },
+        { u: 0.95, y: 0.89, m: -0.6 }, { u: 0.99, y: 0.72, m: -2.6 }, { u: 1.0, y: 0.54, m: -3.0 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.40, m: 3.1 }, { u: 0.035, y: 0.58, m: 1.8 },
+        { u: 0.14, y: 0.74, m: 0.62 }, { u: 0.29, y: 0.84, m: 0.56 },
+        { u: 0.45, y: h * 0.97, m: 0.24 }, { u: 0.60, y: h, m: -0.06 },
+        { u: 0.76, y: h * 0.88, m: -0.82 }, { u: 0.89, y: 0.94, m: -0.25 },
+        { u: 0.96, y: 0.88, m: -0.7 }, { u: 1.0, y: 0.54, m: -3.0 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.70, m: 3.2 }, { u: 0.06, y: 0.93, m: 1.1 },
+        { u: 0.19, y: 0.99, m: 0.0 }, { u: 0.50, y: 0.95, m: 0.0 },
+        { u: 0.80, y: 1.0, m: 0.0 }, { u: 0.95, y: 0.93, m: -1.1 }, { u: 1.0, y: 0.78, m: -2.7 },
+      ],
+      flareFrontAmp: 0.06, flareRearAmp: 0.075, flareSigma: 0.08,
+      tumblehomeRatio: 0.74, hoodDomeAmp: 0.034, waistDipAmp: 0.042, deckCrown: 0.048, bPillarU: 0.55,
+    };
+  }
+
+  if (spec.modelId === 'rav4') {
+    // Toyota RAV4 XA50 (Image 2): rugged upright SUV, chiseled square nose & flat high roof
+    return {
+      modelId: 'rav4', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.20, wheelZRear: 0.80,
+      uWindshieldStart: 0.28, uWindshieldTop: 0.42, uRearGlassTop: 0.84, uRearGlassEnd: 0.96,
+      bottomKeys: [
+        { u: 0.0, y: 0.34, m: -0.4 }, { u: 0.05, y: 0.27, m: 0.0 },
+        { u: 0.93, y: 0.28, m: 0.0 }, { u: 0.98, y: 0.35, m: 1.1 }, { u: 1.0, y: 0.44, m: 1.5 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.56, m: 3.6 }, { u: 0.04, y: 0.87, m: 1.6 },
+        { u: 0.14, y: 1.00, m: 0.35 }, { u: 0.30, y: 1.05, m: 0.16 },
+        { u: 0.86, y: 1.11, m: 0.05 }, { u: 0.97, y: 0.98, m: -1.8 }, { u: 1.0, y: 0.72, m: -3.0 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.56, m: 3.6 }, { u: 0.04, y: 0.87, m: 1.6 },
+        { u: 0.14, y: 1.00, m: 0.35 }, { u: 0.28, y: 1.05, m: 0.65 },
+        { u: 0.42, y: h * 0.98, m: 0.14 }, { u: 0.78, y: h, m: -0.04 },
+        { u: 0.90, y: h * 0.93, m: -0.9 }, { u: 0.97, y: 0.98, m: -2.0 }, { u: 1.0, y: 0.72, m: -3.0 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.78, m: 2.8 }, { u: 0.05, y: 0.96, m: 0.9 },
+        { u: 0.20, y: 1.0, m: 0.0 }, { u: 0.52, y: 0.97, m: 0.0 },
+        { u: 0.80, y: 1.0, m: 0.0 }, { u: 0.95, y: 0.95, m: -1.1 }, { u: 1.0, y: 0.83, m: -2.4 },
+      ],
+      flareFrontAmp: 0.068, flareRearAmp: 0.072, flareSigma: 0.088,
+      tumblehomeRatio: 0.84, hoodDomeAmp: 0.036, waistDipAmp: 0.025, deckCrown: 0.036, bPillarU: 0.55,
+    };
+  }
+
+  if (spec.modelId === 'volvo_s60') {
+    // Volvo S60 (Image 8 left): compact athletic Nordic sport sedan
+    return {
+      modelId: 'volvo_s60', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.19, wheelZRear: 0.80,
+      uWindshieldStart: 0.30, uWindshieldTop: 0.45, uRearGlassTop: 0.67, uRearGlassEnd: 0.84,
+      bottomKeys: [
+        { u: 0.0, y: 0.24, m: -0.5 }, { u: 0.05, y: 0.19, m: 0.0 },
+        { u: 0.92, y: 0.20, m: 0.0 }, { u: 0.97, y: 0.27, m: 0.9 }, { u: 1.0, y: 0.36, m: 1.4 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.44, m: 3.4 }, { u: 0.035, y: 0.64, m: 1.6 },
+        { u: 0.14, y: 0.77, m: 0.5 }, { u: 0.30, y: 0.86, m: 0.22 },
+        { u: 0.64, y: 0.90, m: 0.10 }, { u: 0.86, y: 0.91, m: -0.05 },
+        { u: 0.96, y: 0.86, m: -0.55 }, { u: 0.99, y: 0.70, m: -2.5 }, { u: 1.0, y: 0.55, m: -2.9 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.44, m: 3.4 }, { u: 0.035, y: 0.64, m: 1.6 },
+        { u: 0.14, y: 0.77, m: 0.5 }, { u: 0.30, y: 0.86, m: 0.52 },
+        { u: 0.45, y: h * 0.97, m: 0.22 }, { u: 0.62, y: h, m: -0.08 },
+        { u: 0.79, y: h * 0.85, m: -0.95 }, { u: 0.96, y: 0.86, m: -0.55 }, { u: 1.0, y: 0.55, m: -2.9 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.74, m: 2.9 }, { u: 0.055, y: 0.94, m: 1.0 },
+        { u: 0.19, y: 0.99, m: 0.0 }, { u: 0.50, y: 0.96, m: 0.0 },
+        { u: 0.80, y: 1.0, m: 0.0 }, { u: 0.95, y: 0.94, m: -1.1 }, { u: 1.0, y: 0.80, m: -2.6 },
+      ],
+      flareFrontAmp: 0.058, flareRearAmp: 0.072, flareSigma: 0.08,
+      tumblehomeRatio: 0.76, hoodDomeAmp: 0.028, waistDipAmp: 0.034, deckCrown: 0.044, bPillarU: 0.56,
+    };
+  }
+
+  if (spec.modelId === 'volvo_xc60') {
+    // Volvo XC60 (Image 7): sleek Scandinavian luxury SUV with proud upright nose & smooth rear taper
+    return {
+      modelId: 'volvo_xc60', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.19, wheelZRear: 0.80,
+      uWindshieldStart: 0.29, uWindshieldTop: 0.43, uRearGlassTop: 0.82, uRearGlassEnd: 0.95,
+      bottomKeys: [
+        { u: 0.0, y: 0.33, m: -0.4 }, { u: 0.05, y: 0.27, m: 0.0 },
+        { u: 0.93, y: 0.28, m: 0.0 }, { u: 0.98, y: 0.35, m: 1.1 }, { u: 1.0, y: 0.44, m: 1.5 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.56, m: 3.6 }, { u: 0.038, y: 0.88, m: 1.5 },
+        { u: 0.15, y: 0.99, m: 0.32 }, { u: 0.32, y: 1.04, m: 0.14 },
+        { u: 0.85, y: 1.10, m: 0.08 }, { u: 0.96, y: 0.97, m: -1.7 }, { u: 1.0, y: 0.70, m: -3.0 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.56, m: 3.6 }, { u: 0.038, y: 0.88, m: 1.5 },
+        { u: 0.15, y: 0.99, m: 0.32 }, { u: 0.29, y: 1.04, m: 0.60 },
+        { u: 0.43, y: h * 0.98, m: 0.15 }, { u: 0.75, y: h, m: -0.10 },
+        { u: 0.88, y: h * 0.90, m: -1.05 }, { u: 0.96, y: 0.97, m: -1.9 }, { u: 1.0, y: 0.70, m: -3.0 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.78, m: 2.8 }, { u: 0.05, y: 0.95, m: 0.9 },
+        { u: 0.19, y: 0.99, m: 0.0 }, { u: 0.52, y: 0.98, m: 0.0 },
+        { u: 0.80, y: 1.01, m: 0.0 }, { u: 0.95, y: 0.95, m: -1.1 }, { u: 1.0, y: 0.82, m: -2.4 },
+      ],
+      flareFrontAmp: 0.06, flareRearAmp: 0.068, flareSigma: 0.086,
+      tumblehomeRatio: 0.81, hoodDomeAmp: 0.032, waistDipAmp: 0.024, deckCrown: 0.04, bPillarU: 0.54,
+    };
+  }
+
+  if (spec.modelId === 'volvo_s90') {
+    // Volvo S90 (Image 8 right): long elegant flagship Scandinavian sedan
+    return {
+      modelId: 'volvo_s90', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.18, wheelZRear: 0.81,
+      uWindshieldStart: 0.29, uWindshieldTop: 0.44, uRearGlassTop: 0.70, uRearGlassEnd: 0.86,
+      bottomKeys: [
+        { u: 0.0, y: 0.25, m: -0.5 }, { u: 0.045, y: 0.20, m: 0.0 },
+        { u: 0.92, y: 0.20, m: 0.0 }, { u: 0.97, y: 0.27, m: 0.9 }, { u: 1.0, y: 0.36, m: 1.4 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.45, m: 3.4 }, { u: 0.032, y: 0.66, m: 1.5 },
+        { u: 0.14, y: 0.78, m: 0.48 }, { u: 0.30, y: 0.87, m: 0.18 },
+        { u: 0.68, y: 0.91, m: 0.08 }, { u: 0.88, y: 0.91, m: -0.06 },
+        { u: 0.96, y: 0.86, m: -0.55 }, { u: 0.99, y: 0.69, m: -2.5 }, { u: 1.0, y: 0.54, m: -2.9 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.45, m: 3.4 }, { u: 0.032, y: 0.66, m: 1.5 },
+        { u: 0.14, y: 0.78, m: 0.48 }, { u: 0.29, y: 0.87, m: 0.50 },
+        { u: 0.44, y: h * 0.97, m: 0.20 }, { u: 0.64, y: h, m: -0.08 },
+        { u: 0.81, y: h * 0.85, m: -0.95 }, { u: 0.96, y: 0.86, m: -0.55 }, { u: 1.0, y: 0.54, m: -2.9 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.76, m: 2.9 }, { u: 0.05, y: 0.95, m: 1.0 },
+        { u: 0.18, y: 0.99, m: 0.0 }, { u: 0.50, y: 0.97, m: 0.0 },
+        { u: 0.81, y: 1.0, m: 0.0 }, { u: 0.95, y: 0.94, m: -1.1 }, { u: 1.0, y: 0.80, m: -2.6 },
+      ],
+      flareFrontAmp: 0.05, flareRearAmp: 0.06, flareSigma: 0.084,
+      tumblehomeRatio: 0.77, hoodDomeAmp: 0.028, waistDipAmp: 0.022, deckCrown: 0.042, bPillarU: 0.56,
+    };
+  }
+
+  if (spec.modelId === 'audi_a6') {
+    // Audi A6 C8 (Image 6): crisp wide hexagonal Singleframe nose, taught German executive sedan
+    return {
+      modelId: 'audi_a6', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.18, wheelZRear: 0.80,
+      uWindshieldStart: 0.30, uWindshieldTop: 0.45, uRearGlassTop: 0.68, uRearGlassEnd: 0.85,
+      bottomKeys: [
+        { u: 0.0, y: 0.22, m: -0.5 }, { u: 0.045, y: 0.18, m: 0.0 },
+        { u: 0.92, y: 0.19, m: 0.0 }, { u: 0.97, y: 0.26, m: 0.9 }, { u: 1.0, y: 0.34, m: 1.5 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.40, m: 3.3 }, { u: 0.032, y: 0.61, m: 1.6 },
+        { u: 0.14, y: 0.76, m: 0.54 }, { u: 0.30, y: 0.86, m: 0.20 },
+        { u: 0.64, y: 0.90, m: 0.10 }, { u: 0.85, y: 0.91, m: -0.05 },
+        { u: 0.96, y: 0.87, m: -0.55 }, { u: 0.99, y: 0.71, m: -2.6 }, { u: 1.0, y: 0.54, m: -3.0 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.40, m: 3.3 }, { u: 0.032, y: 0.61, m: 1.6 },
+        { u: 0.14, y: 0.76, m: 0.54 }, { u: 0.30, y: 0.86, m: 0.52 },
+        { u: 0.45, y: h * 0.97, m: 0.22 }, { u: 0.62, y: h, m: -0.08 },
+        { u: 0.79, y: h * 0.84, m: -1.0 }, { u: 0.96, y: 0.87, m: -0.55 }, { u: 1.0, y: 0.54, m: -3.0 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.75, m: 3.0 }, { u: 0.05, y: 0.95, m: 1.0 },
+        { u: 0.18, y: 0.99, m: 0.0 }, { u: 0.50, y: 0.96, m: 0.0 },
+        { u: 0.80, y: 1.01, m: 0.0 }, { u: 0.95, y: 0.94, m: -1.1 }, { u: 1.0, y: 0.80, m: -2.6 },
+      ],
+      flareFrontAmp: 0.062, flareRearAmp: 0.078, flareSigma: 0.08,
+      tumblehomeRatio: 0.75, hoodDomeAmp: 0.038, waistDipAmp: 0.038, deckCrown: 0.044, bPillarU: 0.56,
+    };
+  }
+
+  if (spec.modelId === 'bmw_5') {
+    // BMW 5 Series G30 M550i (Image 4): long RWD hood, sharp kidney nose, sporty stance
+    return {
+      modelId: 'bmw_5', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.17, wheelZRear: 0.81,
+      uWindshieldStart: 0.33, uWindshieldTop: 0.47, uRearGlassTop: 0.69, uRearGlassEnd: 0.85,
+      bottomKeys: [
+        { u: 0.0, y: 0.22, m: -0.5 }, { u: 0.045, y: 0.17, m: 0.0 },
+        { u: 0.92, y: 0.18, m: 0.0 }, { u: 0.97, y: 0.25, m: 1.0 }, { u: 1.0, y: 0.34, m: 1.6 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.42, m: 3.5 }, { u: 0.03, y: 0.65, m: 1.6 },
+        { u: 0.14, y: 0.78, m: 0.45 }, { u: 0.33, y: 0.87, m: 0.18 },
+        { u: 0.66, y: 0.91, m: 0.09 }, { u: 0.86, y: 0.92, m: -0.04 },
+        { u: 0.96, y: 0.88, m: -0.5 }, { u: 0.99, y: 0.72, m: -2.6 }, { u: 1.0, y: 0.55, m: -3.0 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.42, m: 3.5 }, { u: 0.03, y: 0.65, m: 1.6 },
+        { u: 0.14, y: 0.78, m: 0.45 }, { u: 0.33, y: 0.87, m: 0.54 },
+        { u: 0.47, y: h * 0.98, m: 0.20 }, { u: 0.64, y: h, m: -0.08 },
+        { u: 0.80, y: h * 0.85, m: -1.0 }, { u: 0.96, y: 0.88, m: -0.5 }, { u: 1.0, y: 0.55, m: -3.0 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.76, m: 3.0 }, { u: 0.05, y: 0.95, m: 1.0 },
+        { u: 0.17, y: 1.0, m: 0.0 }, { u: 0.50, y: 0.96, m: 0.0 },
+        { u: 0.81, y: 1.02, m: 0.0 }, { u: 0.95, y: 0.94, m: -1.1 }, { u: 1.0, y: 0.80, m: -2.6 },
+      ],
+      flareFrontAmp: 0.068, flareRearAmp: 0.082, flareSigma: 0.08,
+      tumblehomeRatio: 0.75, hoodDomeAmp: 0.044, waistDipAmp: 0.038, deckCrown: 0.046, bPillarU: 0.58,
+    };
+  }
+
+  if (spec.modelId === 'bmw_7') {
+    // BMW 7 Series G12 LCI (Image 5): tall upright imposing nose, long luxury flagship limousine
+    return {
+      modelId: 'bmw_7', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.16, wheelZRear: 0.82,
+      uWindshieldStart: 0.31, uWindshieldTop: 0.45, uRearGlassTop: 0.72, uRearGlassEnd: 0.87,
+      bottomKeys: [
+        { u: 0.0, y: 0.24, m: -0.4 }, { u: 0.045, y: 0.19, m: 0.0 },
+        { u: 0.92, y: 0.19, m: 0.0 }, { u: 0.97, y: 0.26, m: 0.9 }, { u: 1.0, y: 0.35, m: 1.5 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.45, m: 3.8 }, { u: 0.028, y: 0.72, m: 1.4 },
+        { u: 0.12, y: 0.81, m: 0.38 }, { u: 0.31, y: 0.89, m: 0.16 },
+        { u: 0.70, y: 0.93, m: 0.06 }, { u: 0.88, y: 0.93, m: -0.04 },
+        { u: 0.96, y: 0.89, m: -0.5 }, { u: 0.99, y: 0.73, m: -2.6 }, { u: 1.0, y: 0.56, m: -3.0 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.45, m: 3.8 }, { u: 0.028, y: 0.72, m: 1.4 },
+        { u: 0.12, y: 0.81, m: 0.38 }, { u: 0.31, y: 0.89, m: 0.54 },
+        { u: 0.45, y: h * 0.98, m: 0.16 }, { u: 0.67, y: h, m: -0.06 },
+        { u: 0.83, y: h * 0.86, m: -0.95 }, { u: 0.96, y: 0.89, m: -0.5 }, { u: 1.0, y: 0.56, m: -3.0 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.78, m: 2.9 }, { u: 0.045, y: 0.96, m: 0.9 },
+        { u: 0.16, y: 1.0, m: 0.0 }, { u: 0.50, y: 0.98, m: 0.0 },
+        { u: 0.82, y: 1.01, m: 0.0 }, { u: 0.96, y: 0.95, m: -1.0 }, { u: 1.0, y: 0.82, m: -2.4 },
+      ],
+      flareFrontAmp: 0.055, flareRearAmp: 0.065, flareSigma: 0.082,
+      tumblehomeRatio: 0.77, hoodDomeAmp: 0.036, waistDipAmp: 0.02, deckCrown: 0.044, bPillarU: 0.57,
+    };
+  }
+
+  if (spec.modelId === 'supra') {
+    // Toyota GR Supra A90 (Image 3): dramatic LONG nose, compact rear cabin,
+    // double-bubble roof, huge rear widebody haunches & integrated ducktail lip!
+    return {
+      modelId: 'supra', length: spec.length, halfL, halfW, wheelR,
+      wheelZFront: 0.21, wheelZRear: 0.80,
+      uWindshieldStart: 0.39, uWindshieldTop: 0.54, uRearGlassTop: 0.72, uRearGlassEnd: 0.88,
+      bottomKeys: [
+        { u: 0.0, y: 0.21, m: -0.6 }, { u: 0.05, y: 0.16, m: 0.0 },
+        { u: 0.91, y: 0.17, m: 0.0 }, { u: 0.97, y: 0.24, m: 1.1 }, { u: 1.0, y: 0.34, m: 1.7 },
+      ],
+      beltKeys: [
+        { u: 0.0, y: 0.32, m: 3.4 }, { u: 0.04, y: 0.51, m: 2.0 },
+        { u: 0.15, y: 0.67, m: 0.82 }, { u: 0.28, y: 0.74, m: 0.35 },
+        { u: 0.42, y: 0.79, m: 0.26 }, { u: 0.62, y: 0.82, m: 0.22 },
+        { u: 0.80, y: 0.89, m: 0.14 }, { u: 0.92, y: 0.90, m: 0.45 },
+        { u: 0.965, y: 0.94, m: -1.4 }, // Integrated Supra ducktail lip!
+        { u: 0.99, y: 0.72, m: -2.8 }, { u: 1.0, y: 0.52, m: -3.2 },
+      ],
+      roofKeys: [
+        { u: 0.0, y: 0.32, m: 3.4 }, { u: 0.04, y: 0.51, m: 2.0 },
+        { u: 0.15, y: 0.67, m: 0.82 }, { u: 0.28, y: 0.74, m: 0.35 },
+        { u: 0.39, y: 0.79, m: 0.55 }, { u: 0.54, y: h * 0.99, m: 0.24 },
+        { u: 0.66, y: h, m: -0.08 }, { u: 0.82, y: h * 0.84, m: -1.05 },
+        { u: 0.92, y: 0.90, m: 0.45 }, { u: 0.965, y: 0.94, m: -1.4 },
+        { u: 0.99, y: 0.72, m: -2.8 }, { u: 1.0, y: 0.52, m: -3.2 },
+      ],
+      widthScaleKeys: [
+        { u: 0.0, y: 0.62, m: 3.5 }, { u: 0.06, y: 0.89, m: 1.4 },
+        { u: 0.21, y: 0.98, m: 0.0 }, { u: 0.52, y: 0.89, m: 0.0 },
+        { u: 0.80, y: 1.04, m: 0.0 }, { u: 0.95, y: 0.92, m: -1.3 }, { u: 1.0, y: 0.74, m: -3.1 },
+      ],
+      flareFrontAmp: 0.085, flareRearAmp: 0.145, flareSigma: 0.082,
+      tumblehomeRatio: 0.66, hoodDomeAmp: 0.056, waistDipAmp: 0.088, deckCrown: 0.052,
+      doubleBubbleAmp: 0.038, bPillarU: 0.67,
+    };
+  }
 
   if (spec.bodyStyle === 'hyper') {
     return {
@@ -607,10 +907,18 @@ export function evaluateCarSurface(
     );
     const cabX = xSign * sideW * Math.pow(xNorm, 0.36);
     const roofCamber = profile.deckCrown * 1.18 * (1 - Math.pow(xNorm, 2.0));
+    // Sculpted double-bubble roof contour for Toyota GR Supra A90!
+    let bubbleOffset = 0;
+    if (profile.doubleBubbleAmp && profile.doubleBubbleAmp > 0 && s > 0.72) {
+      const uMask = gaussian(u, 0.61, 0.11);
+      const twoBumps = gaussian(xNorm, 0.34, 0.16) - 0.55 * gaussian(xNorm, 0, 0.14);
+      bubbleOffset = profile.doubleBubbleAmp * uMask * twoBumps * smootherstep((s - 0.72) / 0.28);
+    }
     const cabY =
       sec.beltY +
       cabinH * Math.pow(s, 0.76) +
-      roofCamber * smootherstep(s);
+      roofCamber * smootherstep(s) +
+      bubbleOffset;
 
     // Smoothly blend deck ↔ greenhouse via C² quintic smoothstep of cabin height
     const wCab = smootherstep(cabinFrac);
@@ -694,7 +1002,8 @@ function classifyMaterial(profile: CompiledProfile, u: number, v: number): 0 | 1
     const isRoofCenter = sinT > 0.88 && cosAbs < 0.55;
     if (!isRoofCenter && sinT > 0.16 && sinT < 0.82 && cosAbs > 0.54) {
       // Subtle B-pillar break for sedan / SUV / hatch / coupe realism
-      if (Math.abs(u - 0.57) > 0.014) return 1;
+      const pillarPos = profile.bPillarU ?? 0.57;
+      if (Math.abs(u - pillarPos) > 0.014) return 1;
     }
   }
 

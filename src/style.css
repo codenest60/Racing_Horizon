@@ -583,6 +583,9 @@ html, body, #app, #canvas-root {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 .car-item-row {
   display: grid;

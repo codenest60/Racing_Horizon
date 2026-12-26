@@ -106,7 +106,7 @@ export class OnlineRoom {
   private stateSeq = 0;
   private active = false;
   private localName = 'RACER';
-  private localCarId = 'gt86';
+  private localCarId = 'camry';
   private localPaintHex = '#e11d48';
   private beforeUnloadHandler: (() => void) | null = null;
 

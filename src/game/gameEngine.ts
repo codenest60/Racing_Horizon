@@ -22,6 +22,7 @@ import {
   LANE_CENTERS,
   MP_BASE_SPEED_MPS,
   MP_MAX_PLAYERS,
+  NITRO_BONUS_MPS,
   ONLINE_TARGET_DISTANCE_M,
   PAINTS,
   ROAD_WIDTH,
@@ -184,8 +185,8 @@ export class GameEngine {
   private mpTrafficSendAccum = 0;
   private mpOpponentConnected = false;
   private mpOppName = 'FRIEND';
-  private mpOppCarId = 'gt86';
-  private mpOppPaintHex = '#f97316';
+  private mpOppCarId = 'camry';
+  private mpOppPaintHex = '#b87b4b';
   private mpOppXSmooth = LANE_CENTERS[3];
   private mpOppDist = 0;
   private mpOppDistSmooth = 0;
@@ -1339,7 +1340,7 @@ export class GameEngine {
       if (msg.targetId !== this.mpClient.playerId) return;
       const carSpec = this.getCurrentCarSpec();
       const stats = getDerivedStats(carSpec, this.getCurrentUpgrades());
-      const maxSpeedMps = stats.topSpeedKmh / 3.6 + (this.isNitroActive ? 18 : 0);
+      const maxSpeedMps = stats.topSpeedKmh / 3.6 + (this.isNitroActive ? NITRO_BONUS_MPS : 0);
       const clampedVx = THREE.MathUtils.clamp(msg.pushVx, -9.5, 9.5);
       const clampedDist = THREE.MathUtils.clamp(msg.pushDist, -1.6, 1.6);
       const clampedSpdDelta = THREE.MathUtils.clamp(msg.speedDelta, -8, 6);
@@ -2225,7 +2226,7 @@ export class GameEngine {
     // Speed & Nitro physics
     this.isNitroActive = nitroInput && this.nitro > 0.05 && this.speedMps > 10;
     const maxSpeedMps = stats.topSpeedKmh / 3.6;
-    const activeMaxSpeed = this.isNitroActive ? maxSpeedMps + 18 : maxSpeedMps;
+    const activeMaxSpeed = this.isNitroActive ? maxSpeedMps + NITRO_BONUS_MPS : maxSpeedMps;
 
     if (this.isNitroActive) {
       this.nitro = Math.max(0, this.nitro - rawDt * (0.28 / stats.nitroCapacity));

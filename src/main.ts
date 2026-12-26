@@ -141,7 +141,7 @@ const THEME_EMOJI: Record<EnvironmentTheme, string> = {
 };
 
 const UPGRADE_LABELS: { key: keyof CarUpgradeLevels; name: string }[] = [
-  { key: 'engine', name: 'ENGINE / TOP SPEED' },
+  { key: 'engine', name: 'ENGINE / ACCEL' },
   { key: 'handling', name: 'HANDLING / GRIP' },
   { key: 'brakes', name: 'BRAKES' },
   { key: 'nitro', name: 'NITRO SYSTEM' },

@@ -72,14 +72,18 @@ const VEHICLE_PALETTE = [
   '#7c3aed', '#be123c', '#0f766e',
 ];
 
+// Strictly enforce traffic speed range: 60 km/h (lowest) to 80 km/h (highest)
+const TRAFFIC_MIN_MPS = 60 / 3.6;
+const TRAFFIC_MAX_MPS = 80 / 3.6;
+
 const VEHICLE_SPECS: Record<TrafficKind, { w: number; l: number; h: number; minSpd: number; maxSpd: number }> = {
-  sedan: { w: 1.86, l: 4.35, h: 1.42, minSpd: 18, maxSpd: 29 },
-  hatch: { w: 1.78, l: 3.85, h: 1.45, minSpd: 17, maxSpd: 27 },
-  coupe: { w: 1.9, l: 4.3, h: 1.28, minSpd: 23, maxSpd: 35 },
-  suv: { w: 2.02, l: 4.75, h: 1.82, minSpd: 18, maxSpd: 28 },
-  truck: { w: 2.38, l: 7.4, h: 3.15, minSpd: 14, maxSpd: 21 },
-  bus: { w: 2.46, l: 9.8, h: 3.05, minSpd: 13, maxSpd: 19 },
-  rickshaw: { w: 1.28, l: 2.65, h: 1.88, minSpd: 6.5, maxSpd: 9.5 },
+  sedan: { w: 1.86, l: 4.35, h: 1.42, minSpd: TRAFFIC_MIN_MPS, maxSpd: TRAFFIC_MAX_MPS },
+  hatch: { w: 1.78, l: 3.85, h: 1.45, minSpd: TRAFFIC_MIN_MPS, maxSpd: TRAFFIC_MAX_MPS },
+  coupe: { w: 1.9, l: 4.3, h: 1.28, minSpd: TRAFFIC_MIN_MPS, maxSpd: TRAFFIC_MAX_MPS },
+  suv: { w: 2.02, l: 4.75, h: 1.82, minSpd: TRAFFIC_MIN_MPS, maxSpd: TRAFFIC_MAX_MPS },
+  truck: { w: 2.38, l: 7.4, h: 3.15, minSpd: TRAFFIC_MIN_MPS, maxSpd: TRAFFIC_MAX_MPS },
+  bus: { w: 2.46, l: 9.8, h: 3.05, minSpd: TRAFFIC_MIN_MPS, maxSpd: TRAFFIC_MAX_MPS },
+  rickshaw: { w: 1.28, l: 2.65, h: 1.88, minSpd: TRAFFIC_MIN_MPS, maxSpd: TRAFFIC_MAX_MPS },
 };
 
 export class TrafficSystem {
@@ -1347,11 +1351,15 @@ export class TrafficSystem {
           const dz = c.oncoming ? d - od : od - d;
           const safeGap = (c.length + other.length) * 0.5 + 8;
           if (dz > 0 && dz < safeGap) {
-            desiredSpeed = Math.min(desiredSpeed, other.speedMps * 0.94);
+            desiredSpeed = Math.max(TRAFFIC_MIN_MPS, Math.min(desiredSpeed, other.speedMps));
           }
         }
       }
-      c.speedMps += (desiredSpeed - c.speedMps) * Math.min(1, dt * 4);
+      c.speedMps = THREE.MathUtils.clamp(
+        c.speedMps + (desiredSpeed - c.speedMps) * Math.min(1, dt * 4),
+        TRAFFIC_MIN_MPS,
+        TRAFFIC_MAX_MPS
+      );
       c.distM = d + (c.oncoming ? -c.speedMps : c.speedMps) * dt;
 
       // Execute lane switch after blinker telegraph
@@ -2142,11 +2150,15 @@ export class TrafficSystem {
           const dz = c.oncoming ? other.z - c.z : c.z - other.z;
           const safeGap = (c.length + other.length) * 0.5 + 8;
           if (dz > 0 && dz < safeGap) {
-            desiredSpeed = Math.min(desiredSpeed, other.speedMps * 0.94);
+            desiredSpeed = Math.max(TRAFFIC_MIN_MPS, Math.min(desiredSpeed, other.speedMps));
           }
         }
       }
-      c.speedMps += (desiredSpeed - c.speedMps) * Math.min(1, dt * 4);
+      c.speedMps = THREE.MathUtils.clamp(
+        c.speedMps + (desiredSpeed - c.speedMps) * Math.min(1, dt * 4),
+        TRAFFIC_MIN_MPS,
+        TRAFFIC_MAX_MPS
+      );
 
       // Execute lane switch smoothly after blinker telegraph
       if (c.blinkerDir !== 0) {
