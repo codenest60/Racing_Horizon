@@ -336,8 +336,8 @@ export class GameEngine {
     this.rebuildPlayerCar();
     this.applyEnvironmentAndTraffic();
     this.resetRunState();
-    // Preload lightweight auto-rickshaw traffic GLB in the background
-    preloadGlb('/models/auto_rickshaw.glb');
+    // Preload lightweight indian_ricksha traffic GLB in the background
+    preloadGlb('/models/indian_ricksha.glb');
 
     // Seed ambient traffic behind menu for lively entrance
     for (let i = 0; i < 6; i++) {
@@ -449,9 +449,13 @@ export class GameEngine {
   }
 
   private updateCameraVisibility(): void {
-    const inCockpit = this.save.camera === 'cockpit' && (this.phase === 'playing' || this.phase === 'countdown' || this.phase === 'paused' || this.phase === 'gameover');
-    this.playerCar.cockpitGroup.visible = inCockpit;
-    this.playerCar.bodyGroup.visible = !inCockpit;
+    const inCockpitView =
+      this.save.camera === 'cockpit' &&
+      (this.phase === 'playing' || this.phase === 'countdown' || this.phase === 'paused' || this.phase === 'gameover');
+    const useGlbInterior = inCockpitView && this.playerCar.hasGlbInterior;
+    this.playerCar.cockpitGroup.visible = inCockpitView && !useGlbInterior;
+    this.playerCar.bodyGroup.visible = !inCockpitView || useGlbInterior;
+    this.playerCar.setCockpitMode(useGlbInterior);
   }
 
   private bindEvents(): void {

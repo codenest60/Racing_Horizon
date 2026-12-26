@@ -814,8 +814,8 @@ export class TrafficSystem {
       puller.add(strap);
     }
 
-    // Swap in the real auto_rickshaw.glb model seamlessly when loaded (preserving glow sprites & flying physics!)
-    instantiateTrafficGlb('/models/auto_rickshaw.glb', VEHICLE_SPECS.rickshaw.l, Math.PI)
+    // Swap in the real indian_ricksha.glb model seamlessly when loaded (preserving glow sprites & flying physics!)
+    instantiateTrafficGlb('/models/indian_ricksha.glb', VEHICLE_SPECS.rickshaw.l, Math.PI)
       .then((glbRoot) => {
         for (const child of [...g.children]) {
           if (child instanceof THREE.Sprite) continue;

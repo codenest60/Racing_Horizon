@@ -18,6 +18,10 @@ export interface GlbModelConfig {
   clearPaintMap?: boolean;
   /** Override length target (meters) if bounding box includes stray mirrors/spoilers */
   scaleLength?: number;
+  /** Glass material patterns hidden/cleared when viewing from inside the GLB cockpit */
+  glassMats?: string[];
+  /** Exact driver-eye local coordinates [x, y, z] inside the normalized GLB (enables real GLB cockpit!) */
+  cockpitEye?: [number, number, number];
 }
 
 /**
@@ -28,20 +32,24 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
   corolla_2005: {
     rotY: Math.PI,
     paintMats: ['dark blue mica metallic', 'paint1'],
+    glassMats: ['translucent glass', 'translucent_glass', 'glass2', 'glass'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
+    cockpitEye: [-0.34, 1.24, -0.05],
   },
   corolla_2020: {
     rotY: Math.PI,
     paintMats: ['paint_color'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
+    // Exterior-only GLB (uses custom LHD cockpit fallback)
   },
   celsior: {
     rotY: Math.PI,
     paintMats: ['racingaero03color00_body', 'racingaero02color04_bonnet'],
     hidePatterns: ['car_shadow', 'shadow', 'texblendobj'],
     clearPaintMap: false,
+    // Exterior-only GLB (uses custom LHD cockpit fallback)
   },
   bmw_e34: {
     rotY: 0,
@@ -49,41 +57,52 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     brakeMats: ['headlight_signal_lights'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
+    // Minimal interior GLB (uses custom LHD cockpit fallback)
   },
   jeep_wrangler: {
     rotY: Math.PI,
     paintMats: ['bodypaint_a__tinted', 'bodypaint_a'],
     brakeMats: ['break_lights__tinted', 'red_gls'],
+    glassMats: ['dark_glass', 'fl_glasses'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
+    cockpitEye: [-0.36, 1.48, 0.12],
   },
   byd_seal: {
     rotY: Math.PI,
     paintMats: ['car_paint'],
     brakeMats: ['tail_light', 'red_emis'],
+    glassMats: ['glass1'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
+    cockpitEye: [-0.36, 1.18, -0.02],
   },
   mercedes_s: {
     rotY: 0,
     paintMats: ['paint'],
     brakeMats: ['taillights', 'glass_taillights_red'],
+    glassMats: ['window_glass'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
+    cockpitEye: [-0.36, 1.20, 0.08],
   },
   porsche_gt4: {
     rotY: Math.PI,
     paintMats: ['paint_material'],
     brakeMats: ['red_glass'],
+    glassMats: ['window_material'],
     hidePatterns: ['internal_ground_ao', 'shadow'],
     clearPaintMap: true,
+    cockpitEye: [-0.33, 1.03, 0.02],
   },
   gallardo: {
     rotY: Math.PI,
     paintMats: ['mmat_car_paint_03'],
     brakeMats: ['mmat_lights1'],
+    glassMats: ['mmat_glass_004'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
+    cockpitEye: [-0.35, 0.96, -0.10],
   },
 };
 
@@ -99,6 +118,9 @@ export interface GlbCarInstance {
   frontZ: number; // negative (nose)
   rearZ: number;  // positive (tail)
   bottomY: number;
+  hasInterior: boolean;
+  cockpitEye: THREE.Vector3 | null;
+  setCockpitMode: (active: boolean) => void;
   dispose: () => void;
 }
 
@@ -464,10 +486,12 @@ export async function instantiatePlayerCarGlb(
 
   const paintMaterials: THREE.MeshPhysicalMaterial[] = [];
   const brakeMaterials: THREE.MeshStandardMaterial[] = [];
+  const glassMeshes: THREE.Mesh[] = [];
   const paintCache = new Map<string, THREE.MeshPhysicalMaterial>();
   const brakeCache = new Map<string, THREE.MeshStandardMaterial>();
   const lowerPaintPats = cfg.paintMats.map((s) => s.toLowerCase());
   const lowerBrakePats = (cfg.brakeMats ?? []).map((s) => s.toLowerCase());
+  const lowerGlassPats = (cfg.glassMats ?? []).map((s) => s.toLowerCase());
 
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -477,6 +501,22 @@ export async function instantiatePlayerCarGlb(
     obj.updateMatrix();
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isWindowGlass =
+      lowerGlassPats.length > 0 &&
+      mats.some((m) => {
+        const mn = (m?.name || '').toLowerCase();
+        return (
+          lowerGlassPats.some((p) => mn === p || mn.includes(p)) &&
+          !mn.includes('head') &&
+          !mn.includes('tail') &&
+          !mn.includes('light') &&
+          !mn.includes('surr')
+        );
+      });
+    if (isWindowGlass) {
+      glassMeshes.push(obj);
+    }
+
     const nextMats = mats.map((m) => {
       if (!m) return m;
       const mName = (m.name || '').toLowerCase();
@@ -526,6 +566,15 @@ export async function instantiatePlayerCarGlb(
     frontZ: tpl.box.min.z,
     rearZ: tpl.box.max.z,
     bottomY: tpl.box.min.y,
+    hasInterior: Boolean(cfg.cockpitEye),
+    cockpitEye: cfg.cockpitEye ? new THREE.Vector3(...cfg.cockpitEye) : null,
+    setCockpitMode: (active: boolean) => {
+      // Hide tinted window glass & baked contact shadow only when inside cockpit for crystal-clear road visibility
+      for (const gm of glassMeshes) {
+        gm.visible = !active;
+      }
+      shadowMesh.visible = !active;
+    },
     dispose: () => {
       for (const pm of paintMaterials) pm.dispose();
       for (const bm of brakeMaterials) bm.dispose();

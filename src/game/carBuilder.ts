@@ -4,7 +4,7 @@ import {
   buildClusterVisorGeometry,
   gaussian,
 } from './carMath';
-import { instantiatePlayerCarGlb, type GlbCarInstance } from './glbCarLoader';
+import { GLB_CAR_CONFIGS, instantiatePlayerCarGlb, type GlbCarInstance } from './glbCarLoader';
 import type { CarSpec } from './types';
 
 export interface PlayerCarRig {
@@ -25,6 +25,8 @@ export interface PlayerCarRig {
   paintMaterials: THREE.MeshPhysicalMaterial[];
   cockpitCameraLocal: THREE.Vector3;
   hoodCameraLocal: THREE.Vector3;
+  hasGlbInterior: boolean;
+  setCockpitMode: (active: boolean) => void;
   updateGauges: (params: {
     speedKmh: number;
     rpmRatio: number;
@@ -141,7 +143,10 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
 
   let currentPaintHex = initialPaintHex;
   let disposed = false;
+  let cockpitActive = false;
   let loadedGlb: GlbCarInstance | null = null;
+  const glbCfg = GLB_CAR_CONFIGS[spec.id];
+  const hasGlbInterior = Boolean(glbCfg?.cockpitEye);
 
   const paintMaterials: THREE.MeshPhysicalMaterial[] = [];
 
@@ -241,6 +246,7 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
           return;
         }
         loadedGlb = glb;
+        glb.setCockpitMode(cockpitActive);
         bodyGroup.add(glb.group);
 
         // Bind Garage Paint selector directly to real GLB paint material(s) + cockpit hood
@@ -751,8 +757,10 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
   hoodBird.group.visible = false;
   cockpitGroup.add(hoodBird.group);
 
-  // Exact driver eye camera anchor (left-hand-drive, taller view for SUVs!)
-  const cockpitCameraLocal = new THREE.Vector3(DX, isSuv ? 1.21 : 1.15, 0.12);
+  // Exact driver eye camera anchor (uses measured GLB interior eye-point for cars with real interiors!)
+  const cockpitCameraLocal = glbCfg?.cockpitEye
+    ? new THREE.Vector3(...glbCfg.cockpitEye)
+    : new THREE.Vector3(DX, isSuv ? 1.21 : 1.15, 0.12);
   const hoodCameraLocal = new THREE.Vector3(0, isSuv ? 1.12 : 1.02, -0.92);
 
   const drawRoundDial = (
@@ -1014,6 +1022,11 @@ export function buildPlayerCar(spec: CarSpec, initialPaintHex: string, glowSprit
     paintMaterials,
     cockpitCameraLocal,
     hoodCameraLocal,
+    hasGlbInterior,
+    setCockpitMode: (active: boolean) => {
+      cockpitActive = active;
+      loadedGlb?.setCockpitMode(active);
+    },
     updateGauges,
     setPaint: (hex: string) => {
       currentPaintHex = hex;
