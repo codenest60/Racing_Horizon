@@ -38,7 +38,8 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     mirrorMats: ['mirror'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.34, 1.28, -0.32],
+    // RHD (Right-Hand Drive) — steering wheel centered at x ≈ +0.38
+    cockpitEye: [0.37, 1.28, -0.32],
   },
   bmw_e34: {
     rotY: 0,
@@ -52,20 +53,22 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     rotY: Math.PI,
     paintMats: ['bodypaint_a__tinted', 'bodypaint_a'],
     brakeMats: ['break_lights__tinted', 'red_gls'],
-    glassMats: ['dark_glass', 'fl_glasses'],
+    glassMats: ['dark_glass', 'fl_glasses', 'light_glass'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.36, 1.54, -0.18],
+    // LHD — steering wheel median x ≈ -0.376
+    cockpitEye: [-0.37, 1.54, -0.18],
   },
   byd_seal: {
     rotY: Math.PI,
     paintMats: ['car_paint'],
     brakeMats: ['tail_light', 'red_emis'],
-    glassMats: ['glass1'],
+    glassMats: ['glass1', 'carp_2'],
     mirrorMats: ['mirror'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.36, 1.22, -0.32],
+    // LHD — steering wheel median x ≈ -0.370
+    cockpitEye: [-0.37, 1.22, -0.32],
   },
   mercedes_s: {
     rotY: 0,
@@ -75,7 +78,8 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     mirrorMats: ['chrome_mirror'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.36, 1.24, -0.26],
+    // LHD — steering wheel median x ≈ -0.400
+    cockpitEye: [-0.39, 1.24, -0.26],
   },
   urus: {
     rotY: Math.PI,
@@ -83,17 +87,19 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     glassMats: ['window_material'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.38, 1.38, -0.26],
+    // LHD — steering wheel median x ≈ -0.417
+    cockpitEye: [-0.40, 1.38, -0.26],
   },
   lexus_lc500: {
     rotY: Math.PI,
     paintMats: ['csr2_carpaint'],
     brakeMats: ['taillight', 'light_glass_red'],
-    glassMats: ['window', 'glassclear'],
+    glassMats: ['window', 'glassclear', 'int_glass'],
     mirrorMats: ['mirror'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.34, 1.07, -0.26],
+    // LHD — explicit steer mesh x ≈ -0.366
+    cockpitEye: [-0.36, 1.07, -0.26],
   },
   porsche_gt4: {
     rotY: Math.PI,
@@ -102,7 +108,8 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     glassMats: ['window_material'],
     hidePatterns: ['internal_ground_ao', 'shadow'],
     clearPaintMap: true,
-    cockpitEye: [-0.33, 1.08, -0.28],
+    // LHD — steering wheel median x ≈ -0.393
+    cockpitEye: [-0.38, 1.08, -0.28],
   },
   gallardo: {
     rotY: Math.PI,
@@ -111,7 +118,8 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     glassMats: ['mmat_glass_004'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    cockpitEye: [-0.35, 1.02, -0.38],
+    // LHD — steering wheel median x ≈ -0.364
+    cockpitEye: [-0.36, 1.02, -0.38],
   },
 };
 
@@ -145,6 +153,7 @@ interface OptimizedTemplate {
 const loader = new GLTFLoader();
 const gltfCache = new Map<string, Promise<GLTF>>();
 const templateCache = new Map<string, Promise<OptimizedTemplate>>();
+const readyTemplateKeys = new Set<string>();
 
 let sharedContactShadowTex: THREE.CanvasTexture | null = null;
 function getContactShadowTexture(): THREE.CanvasTexture {
@@ -207,7 +216,7 @@ function optimizeMaterial(src: THREE.Material): THREE.Material {
   if (src instanceof THREE.MeshPhysicalMaterial) {
     const hasTransmission = (src.transmission ?? 0) > 0.05;
     if (hasTransmission) {
-      return new THREE.MeshStandardMaterial({
+      const m = new THREE.MeshStandardMaterial({
         name: src.name,
         color: src.color.clone(),
         map: src.map ?? null,
@@ -218,6 +227,8 @@ function optimizeMaterial(src: THREE.Material): THREE.Material {
         depthWrite: false,
         side: src.side,
       });
+      m.userData.isTransmissionGlass = true;
+      return m;
     }
     // Non-paint trims don't need expensive clearcoat shaders
     return new THREE.MeshStandardMaterial({
@@ -431,10 +442,58 @@ function getOptimizedTemplate(
 ): Promise<OptimizedTemplate> {
   let p = templateCache.get(cacheKey);
   if (!p) {
-    p = loadGlbCached(url).then((gltf) => buildOptimizedTemplate(gltf.scene, cfg, targetLength));
+    p = loadGlbCached(url)
+      .then((gltf) => buildOptimizedTemplate(gltf.scene, cfg, targetLength))
+      .then((tpl) => {
+        readyTemplateKeys.add(cacheKey);
+        return tpl;
+      })
+      .catch((err) => {
+        templateCache.delete(cacheKey);
+        throw err;
+      });
     templateCache.set(cacheKey, p);
   }
   return p;
+}
+
+export function isPlayerCarReady(spec: CarSpec): boolean {
+  if (!spec.glbUrl) return true;
+  return readyTemplateKeys.has(`player:${spec.id}`);
+}
+
+export function preloadPlayerCar(spec: CarSpec): Promise<void> {
+  if (!spec.glbUrl) return Promise.resolve();
+  const cfg = GLB_CAR_CONFIGS[spec.id];
+  return getOptimizedTemplate(
+    `player:${spec.id}`,
+    spec.glbUrl,
+    cfg,
+    cfg.scaleLength ?? spec.length
+  ).then(
+    () => undefined,
+    () => undefined
+  );
+}
+
+let garagePreloadStarted = false;
+/**
+ * Quietly downloads & pre-merges all garage cars (2 concurrent at a time)
+ * so switching cars in the Garage becomes instantaneous!
+ */
+export function startGarageBackgroundPreload(cars: CarSpec[], priorityCarId?: string): void {
+  if (garagePreloadStarted) return;
+  garagePreloadStarted = true;
+  const queue = [...cars].sort((a, b) => (a.id === priorityCarId ? -1 : b.id === priorityCarId ? 1 : 0));
+  const workers = [0, 1].map(async () => {
+    while (queue.length > 0) {
+      const next = queue.shift();
+      if (!next) break;
+      if (isPlayerCarReady(next)) continue;
+      await preloadPlayerCar(next);
+    }
+  });
+  void Promise.all(workers);
 }
 
 function upgradeToClearcoat(srcMat: THREE.Material, paintHex: string, clearMap: boolean): THREE.MeshPhysicalMaterial {
@@ -511,12 +570,13 @@ export async function instantiatePlayerCarGlb(
   const lowerGlassPats = (cfg.glassMats ?? []).map((s) => s.toLowerCase());
   const lowerMirrorPats = (cfg.mirrorMats ?? []).map((s) => s.toLowerCase());
 
-  // Helper: splits triangles belonging to the Left Side Mirror (x < -0.45) and
+  const isRhd = Boolean(cfg.cockpitEye && cfg.cockpitEye[0] > 0);
+  // Helper: splits triangles belonging to the driver-side mirror (LHD: x < -0.45, RHD: x > +0.45) and
   // Center Rearview Mirror (|x| <= 0.35, y > 0.85) with clean planar XY UVs [0..1]!
   const extractMirrorIslands = (geo: THREE.BufferGeometry) => {
     const pos = geo.attributes.position;
     if (!pos || pos.count < 3) return;
-    const leftPos: number[] = [];
+    const sidePos: number[] = [];
     const centerPos: number[] = [];
     for (let i = 0; i + 2 < pos.count; i += 3) {
       const x0 = pos.getX(i), y0 = pos.getY(i), z0 = pos.getZ(i);
@@ -524,8 +584,8 @@ export async function instantiatePlayerCarGlb(
       const x2 = pos.getX(i + 2), y2 = pos.getY(i + 2), z2 = pos.getZ(i + 2);
       const cx = (x0 + x1 + x2) / 3;
       const cy = (y0 + y1 + y2) / 3;
-      if (cx < -0.45) {
-        leftPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+      if (isRhd ? cx > 0.45 : cx < -0.45) {
+        sidePos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
       } else if (Math.abs(cx) <= 0.35 && cy > 0.85) {
         centerPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
       }
@@ -552,7 +612,7 @@ export async function instantiatePlayerCarGlb(
       out.computeVertexNormals();
       return out;
     };
-    const lg = buildPlanarGeo(leftPos);
+    const lg = buildPlanarGeo(sidePos);
     if (lg) leftMirrorGeos.push(lg);
     const cg = buildPlanarGeo(centerPos);
     if (cg) centerMirrorGeos.push(cg);
@@ -566,17 +626,27 @@ export async function instantiatePlayerCarGlb(
     obj.updateMatrix();
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isLightLens = (mn: string): boolean =>
+      mn.includes('headlight') ||
+      mn.includes('taillight') ||
+      mn.includes('head_light') ||
+      mn.includes('tail_light') ||
+      mn.includes('hl_glass') ||
+      mn.includes('hl_inner') ||
+      mn.includes('light_glass_red') ||
+      mn.includes('inner_light') ||
+      mn.includes('red_glass') ||
+      mn.includes('surr');
+
     const isWindowGlass =
       lowerGlassPats.length > 0 &&
       mats.some((m) => {
-        const mn = (m?.name || '').toLowerCase();
-        return (
-          lowerGlassPats.some((p) => mn === p || mn.includes(p)) &&
-          !mn.includes('head') &&
-          !mn.includes('tail') &&
-          !mn.includes('light') &&
-          !mn.includes('surr')
-        );
+        if (!m) return false;
+        const mn = (m.name || '').toLowerCase();
+        if (isLightLens(mn)) return false;
+        if (lowerBrakePats.length > 0 && lowerBrakePats.some((p) => mn === p || mn.includes(p))) return false;
+        if (m.userData?.isTransmissionGlass) return true;
+        return lowerGlassPats.some((p) => mn === p || mn.includes(p));
       });
     if (isWindowGlass) {
       glassMeshes.push(obj);
@@ -632,7 +702,8 @@ export async function instantiatePlayerCarGlb(
   let cabinLight: THREE.PointLight | null = null;
   if (cfg.cockpitEye) {
     cabinLight = new THREE.PointLight('#f1f5f9', 2.4, 2.4, 1.5);
-    cabinLight.position.set(cfg.cockpitEye[0] + 0.25, cfg.cockpitEye[1] + 0.12, cfg.cockpitEye[2] - 0.12);
+    const centerOffsetX = isRhd ? -0.25 : 0.25;
+    cabinLight.position.set(cfg.cockpitEye[0] + centerOffsetX, cfg.cockpitEye[1] + 0.12, cfg.cockpitEye[2] - 0.12);
     cabinLight.visible = false;
     container.add(cabinLight);
   }

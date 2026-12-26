@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import { SoundEngine } from './audio';
 import { BIRD_PALETTES } from './birdBuilder';
 import { buildPlayerCar, type PlayerCarRig } from './carBuilder';
-import { preloadGlb } from './glbCarLoader';
+import {
+  isPlayerCarReady,
+  preloadGlb,
+  preloadPlayerCar,
+  startGarageBackgroundPreload,
+} from './glbCarLoader';
 import { drawLocationPinTag, TAG_CANVAS_H, TAG_CANVAS_W } from './carTag';
 import { HOST_CLOSED_DEFAULT_MSG, MultiplayerClient, type MpMessage } from './multiplayer';
 import { OnlineRoom } from './onlineRoom';
@@ -89,6 +94,8 @@ export class GameEngine {
 
   private phase: GamePhase = 'menu';
   private garagePreviewCarId: string | null = null;
+  private garageSwapToken = 0;
+  private garageLoadingName: string | null = null;
   private rafId = 0;
   private lastTime = 0;
   private hudEmitAccum = 0;
@@ -337,7 +344,6 @@ export class GameEngine {
     this.applyEnvironmentAndTraffic();
     this.resetRunState();
     // Preload lightweight traffic GLBs in the background for instant highway flow
-    preloadGlb('/models/indian_ricksha.glb');
     preloadGlb('/traffic_car/corolla_2020.glb');
     preloadGlb('/traffic_car/celsior.glb');
     preloadGlb('/traffic_car/mini_jcw.glb');
@@ -362,17 +368,43 @@ export class GameEngine {
     return this.garagePreviewCarId ?? this.save.selectedCarId;
   }
 
+  public getGarageLoadingName(): string | null {
+    return this.garageLoadingName;
+  }
+
   public previewCar(carId: string): void {
     const car = CARS.find((c) => c.id === carId);
     if (!car) return;
     this.audio.unlock();
     this.audio.playUiClick(740);
     this.garagePreviewCarId = carId;
-    this.rebuildPlayerCar(carId);
+    this.swapGarageCarSmooth(carId);
     this.emitHud();
   }
 
+  private swapGarageCarSmooth(carId: string): void {
+    const car = getCarById(carId);
+    const token = ++this.garageSwapToken;
+    if (isPlayerCarReady(car)) {
+      this.garageLoadingName = null;
+      this.rebuildPlayerCar(carId);
+      return;
+    }
+    // Keep the currently displayed car visible while the new GLB downloads & pre-merges!
+    this.garageLoadingName = car.name;
+    preloadPlayerCar(car).finally(() => {
+      if (token !== this.garageSwapToken) return;
+      this.garageLoadingName = null;
+      if (this.phase === 'garage') {
+        this.rebuildPlayerCar(carId);
+      }
+      this.emitHud();
+    });
+  }
+
   public clearCarPreview(): void {
+    this.garageSwapToken += 1;
+    this.garageLoadingName = null;
     if (!this.garagePreviewCarId) return;
     this.garagePreviewCarId = null;
     this.rebuildPlayerCar();
@@ -713,10 +745,12 @@ export class GameEngine {
     this.traffic.clear();
     this.speedMps = 0;
     this.playerX = 0;
-    this.rebuildPlayerCar();
+    this.swapGarageCarSmooth(this.save.selectedCarId);
     this.playerCar.root.position.set(0, 0, 0);
     this.playerCar.root.rotation.set(0, 0, 0);
     this.updateCameraVisibility();
+    // Quietly preload & pre-merge all garage cars in background so future clicks swap instantaneously!
+    startGarageBackgroundPreload(CARS, this.save.selectedCarId);
     this.emitHud();
   }
 
@@ -1705,7 +1739,7 @@ export class GameEngine {
       return false;
     }
     this.garagePreviewCarId = null;
-    this.rebuildPlayerCar();
+    this.swapGarageCarSmooth(carId);
     this.persist();
     this.emitHud();
     return true;
@@ -1740,7 +1774,7 @@ export class GameEngine {
     this.save.selectedCarId = carId;
     this.garagePreviewCarId = null;
     this.audio.playUpgrade();
-    this.rebuildPlayerCar();
+    this.swapGarageCarSmooth(carId);
     this.persist();
     this.emitHud();
     this.emitCallout('CAR UNLOCKED!', car.name, 'checkpoint');
@@ -3253,8 +3287,9 @@ export class GameEngine {
           this.renderer.setRenderTarget(this.mirrorTarget);
           this.renderer.render(this.scene, this.mirrorCamera);
         } else {
-          this.sideMirrorCamera.position.set(this.playerX - 0.98, 1.0, -0.45);
-          this.sideMirrorCamera.lookAt(this.playerX - 1.35, 1.12, 62);
+          const driverSide = this.playerCar.cockpitCameraLocal.x > 0 ? 1 : -1;
+          this.sideMirrorCamera.position.set(this.playerX + driverSide * 0.98, 1.0, -0.45);
+          this.sideMirrorCamera.lookAt(this.playerX + driverSide * 1.35, 1.12, 62);
           this.renderer.setRenderTarget(this.sideMirrorTarget);
           this.renderer.render(this.scene, this.sideMirrorCamera);
         }

@@ -240,6 +240,14 @@ function renderGarage(): void {
     carList.appendChild(row);
   }
 
+  // Update Garage loading pill while an uncached GLB car downloads & merges
+  const loadingName = engine.getGarageLoadingName();
+  const loadingPill = $('garage-loading-pill');
+  loadingPill.classList.toggle('hidden', !loadingName);
+  if (loadingName) {
+    $('garage-loading-text').textContent = `LOADING ${loadingName}...`;
+  }
+
   // Update Garage race CTA if previewing an unowned car
   const previewCar = CARS.find((c) => c.id === previewId);
   const garageRaceBtn = $('btn-garage-race');
@@ -340,6 +348,13 @@ function updateHud(h: HudSnapshot): void {
   $('menu-lives').textContent = h.lives.toLocaleString();
   $('menu-best').textContent = h.bestScore.toLocaleString();
   $('menu-car-name').textContent = h.selectedCarName;
+  if (h.phase === 'garage') {
+    const loadingName = engine.getGarageLoadingName();
+    $('garage-loading-pill').classList.toggle('hidden', !loadingName);
+    if (loadingName) {
+      $('garage-loading-text').textContent = `LOADING ${loadingName}...`;
+    }
+  }
   updateSegmentActive('menu-theme-group', 'theme', h.theme);
   updateSegmentActive('menu-mode-group', 'mode', h.gameMode);
   updateSegmentActive('menu-traffic-group', 'traffic', h.trafficMode);

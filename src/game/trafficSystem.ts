@@ -814,19 +814,6 @@ export class TrafficSystem {
       puller.add(strap);
     }
 
-    // Swap in the real indian_ricksha.glb model seamlessly when loaded (preserving glow sprites & flying physics!)
-    instantiateTrafficGlb('/models/indian_ricksha.glb', VEHICLE_SPECS.rickshaw.l, Math.PI)
-      .then((glbRoot) => {
-        for (const child of [...g.children]) {
-          if (child instanceof THREE.Sprite) continue;
-          child.visible = false;
-        }
-        g.add(glbRoot);
-      })
-      .catch(() => {
-        // Keep procedural Dhaka rickshaw fallback if GLB fails to load
-      });
-
     const blinkerLeft = new THREE.MeshBasicMaterial({ color: '#451a03' });
     const blinkerRight = new THREE.MeshBasicMaterial({ color: '#451a03' });
     return { group: g, wheels, blinkerLeft, blinkerRight, headGlows, tailGlows };
