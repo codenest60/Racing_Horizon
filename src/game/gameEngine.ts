@@ -47,7 +47,7 @@ import {
   type SaveData,
   type TrafficMode,
 } from './types';
-import { WorldSystem } from './worldSystem';
+import { WorldSystem, type WorldBiome } from './worldSystem';
 
 interface RivalCarSlot {
   rig: PlayerCarRig;
@@ -152,6 +152,7 @@ export class GameEngine {
   private distanceM = 0;
   private nearMisses = 0;
   private combo = 0;
+  private nearMissStreak = 0;
   private comboTimer = 0;
   private bestComboRun = 0;
   private wrongWayTimer = 0;
@@ -165,7 +166,7 @@ export class GameEngine {
   private revivesUsed = 0;
   private isNewBest = false;
   private elapsedRun = 0;
-  private lastBiome: 'valley' | 'jungle' = 'valley';
+  private lastBiome: WorldBiome = 'valley';
 
   // Particle pool
   private readonly particles: Particle[] = [];
@@ -447,8 +448,8 @@ export class GameEngine {
       new THREE.SpriteMaterial({ map: tagTex, transparent: true, depthTest: false })
     );
     tagSprite.center.set(0.5, 0.08);
-    tagSprite.scale.set(2.55, 1.02, 1);
-    tagSprite.position.set(0, spec.height + 0.34, 0);
+    tagSprite.scale.set(1.6, 0.64, 1);
+    tagSprite.position.set(0, spec.height + 0.22, 0);
     tagSprite.visible = false;
     this.playerCar.root.add(tagSprite);
     this.selfTagCanvas = tagCanvas;
@@ -984,8 +985,8 @@ export class GameEngine {
       new THREE.SpriteMaterial({ map: tagTex, transparent: true, depthTest: false })
     );
     tagSprite.center.set(0.5, 0.08);
-    tagSprite.scale.set(2.8, 1.12, 1);
-    tagSprite.position.set(0, spec.height + 0.32, 0);
+    tagSprite.scale.set(1.65, 0.66, 1);
+    tagSprite.position.set(0, spec.height + 0.22, 0);
     rig.root.add(tagSprite);
     this.scene.add(rig.root);
 
@@ -1061,8 +1062,8 @@ export class GameEngine {
         });
         slot.tagTex.needsUpdate = true;
       }
-      const distScale = THREE.MathUtils.clamp(1 + Math.abs(relZ) * 0.022, 1, 3.0);
-      slot.tagSprite.scale.set(2.75 * distScale, 1.1 * distScale, 1);
+      const distScale = THREE.MathUtils.clamp(1 + Math.abs(relZ) * 0.015, 1, 2.2);
+      slot.tagSprite.scale.set(1.65 * distScale, 0.66 * distScale, 1);
     }
   }
 
@@ -1411,14 +1412,10 @@ export class GameEngine {
       if (!this.mpActive || this.phase !== 'playing') return;
       if (msg.targetId !== this.mpClient.playerId) return;
       const carSpec = this.getCurrentCarSpec();
-      const stats = getDerivedStats(carSpec, this.getCurrentUpgrades());
-      const maxSpeedMps = stats.topSpeedKmh / 3.6 + (this.isNitroActive ? NITRO_BONUS_MPS : 0);
       const clampedVx = THREE.MathUtils.clamp(msg.pushVx, -9.5, 9.5);
       const clampedDist = THREE.MathUtils.clamp(msg.pushDist, -1.6, 1.6);
-      const clampedSpdDelta = THREE.MathUtils.clamp(msg.speedDelta, -8, 6);
       this.playerVx += clampedVx * 0.72;
       this.distanceM = Math.max(0, this.distanceM + clampedDist * 0.55);
-      this.speedMps = THREE.MathUtils.clamp(this.speedMps + clampedSpdDelta * 0.6, 12, maxSpeedMps);
       this.cameraShake = Math.max(this.cameraShake, 0.34);
       if (this.mpBumpCooldown <= 0) {
         this.mpBumpCooldown = 0.2;
@@ -1607,8 +1604,8 @@ export class GameEngine {
         });
         slot.tagTex.needsUpdate = true;
       }
-      const distScale = THREE.MathUtils.clamp(1 + Math.abs(relZ) * 0.025, 1, 3.2);
-      slot.tagSprite.scale.set(2.8 * distScale, 1.12 * distScale, 1);
+      const distScale = THREE.MathUtils.clamp(1 + Math.abs(relZ) * 0.015, 1, 2.2);
+      slot.tagSprite.scale.set(1.68 * distScale, 0.67 * distScale, 1);
     }
   }
 
@@ -1844,6 +1841,7 @@ export class GameEngine {
     this.distanceM = 0;
     this.nearMisses = 0;
     this.combo = 0;
+    this.nearMissStreak = 0;
     this.comboTimer = 0;
     this.bestComboRun = 0;
     this.wrongWayTimer = 0;
@@ -2386,7 +2384,7 @@ export class GameEngine {
     this.distanceM += distStep;
     this.score += distStep * (speedKmh > 120 ? 1.5 : 0.75);
 
-    // Endless Heart / Life system: +1 heart for every 5 km driven
+    // Endless Heart / Life system: +1 heart for every 5 km driven (personal solo Endless only)
     if (!this.mpActive && !this.onlineActive && this.save.gameMode === 'endless') {
       this.save.lifeProgressM += distStep;
       if (this.save.lifeProgressM >= HEART_DISTANCE_STEP_M) {
@@ -2419,6 +2417,7 @@ export class GameEngine {
       this.comboTimer -= dt * 0.24;
       if (this.comboTimer <= 0) {
         this.combo = 0;
+        this.nearMissStreak = 0;
         this.comboTimer = 0;
       }
     }
@@ -2505,6 +2504,8 @@ export class GameEngine {
       this.lastBiome = activeBiome;
       if (activeBiome === 'jungle') {
         this.emitCallout('EMERALD SAFARI!', 'GIRAFFES • HIPPOS • ELEPHANTS', 'yield');
+      } else if (activeBiome === 'desert') {
+        this.emitCallout('SUNBURST DUNES!', 'CACTI • ADOBE VILLAGE • DUNES', 'checkpoint');
       } else {
         this.emitCallout('BREEZEWAY RIDGE', 'BACK TO THE WINDMILLS', 'checkpoint');
       }
@@ -2553,7 +2554,7 @@ export class GameEngine {
     // Collision & Near-Miss Detection
     this.checkTrafficInteractions(carSpec, speedKmh);
     if (this.mpActive && this.phase === 'playing') {
-      this.checkPlayerCarCollisions(carSpec, activeMaxSpeed, brakeInput);
+      this.checkPlayerCarCollisions(carSpec, brakeInput);
     }
 
     // Visuals, Gauges, Camera & Audio
@@ -2596,16 +2597,13 @@ export class GameEngine {
         if (t.kind === 'rickshaw' && speedKmh > 100) {
           const pushDir = Math.sign(t.x - this.playerX) || (Math.random() > 0.5 ? 1 : -1);
           this.traffic.launchRickshaw(t, pushDir, this.speedMps);
-          this.speedMps = this.mpActive
-            ? Math.min(this.speedMps, MP_BASE_SPEED_MPS)
-            : Math.max(18, this.speedMps * 0.88);
           if (this.mpActive) {
-            this.combo = 0;
-            this.comboTimer = 0;
             if (t.id !== undefined) {
               this.mpClient.send({ type: 'traffic-launch', carId: t.id, playerSpeedMps: this.speedMps });
             }
             this.sendMpState(0);
+          } else {
+            this.speedMps = Math.max(18, this.speedMps * 0.88);
           }
           this.cameraShake = Math.max(this.cameraShake, 0.45);
           this.addScore(300);
@@ -2622,17 +2620,14 @@ export class GameEngine {
               (Math.random() - 0.5) * 12
             );
           }
-          this.emitCallout(
-            'FLYING RICKSHAW! 🚀',
-            this.mpActive ? `SPEED RESET • ${Math.round(MP_BASE_SPEED_MPS * 3.6)} KM/H` : '+300  +$50',
-            'insane'
-          );
+          this.emitCallout('FLYING RICKSHAW! 🚀', '+300  +$50', 'insane');
           continue;
         }
 
         // Play with Friends: hitting any non-player vehicle NEVER eliminates/closes/restarts —
-        // cleanly separate the cars and reset speed back to base speed!
+        // cleanly separate the cars. Rickshaw hits have NO speed penalty; other traffic resets to base speed.
         if (this.mpActive) {
+          const isRickshaw = t.kind === 'rickshaw';
           const roadLimit = ROAD_WIDTH * 0.5 - carSpec.width * 0.5 - 0.16;
           const push = Math.sign(this.playerX - t.x) || (this.playerX > 0 ? -1 : 1);
           const overlapX = pHalfW + tHalfW - dx;
@@ -2651,15 +2646,18 @@ export class GameEngine {
               this.distanceM += overlapZ + 0.08;
             }
           }
-          this.speedMps = Math.min(this.speedMps, MP_BASE_SPEED_MPS);
-          this.combo = 0;
-          this.comboTimer = 0;
-          this.isNitroActive = false;
-          this.cameraShake = Math.max(this.cameraShake, speedKmh > 150 ? 0.65 : 0.38);
+          if (!isRickshaw) {
+            this.speedMps = Math.min(this.speedMps, MP_BASE_SPEED_MPS);
+            this.combo = 0;
+            this.nearMissStreak = 0;
+            this.comboTimer = 0;
+            this.isNitroActive = false;
+          }
+          this.cameraShake = Math.max(this.cameraShake, isRickshaw ? 0.25 : speedKmh > 150 ? 0.65 : 0.38);
           if (this.mpTrafficHitCooldown <= 0) {
             this.mpTrafficHitCooldown = 0.45;
             this.audio.playCrash();
-            for (let i = 0; i < 16; i++) {
+            for (let i = 0; i < (isRickshaw ? 10 : 16); i++) {
               this.spawnParticle(
                 'spark',
                 (this.playerX + t.x) * 0.5,
@@ -2670,7 +2668,7 @@ export class GameEngine {
                 (Math.random() - 0.5) * 10
               );
             }
-            if (this.mpHitCalloutCooldown <= 0) {
+            if (!isRickshaw && this.mpHitCalloutCooldown <= 0) {
               this.mpHitCalloutCooldown = 1.1;
               this.emitCallout('CRASH!', `BASE SPEED • ${Math.round(MP_BASE_SPEED_MPS * 3.6)} KM/H`, 'insane');
             }
@@ -2757,23 +2755,29 @@ export class GameEngine {
         if (clearanceX > 0 && clearanceX < 1.55) {
           t.nearMissed = true;
           this.nearMisses += 1;
+          this.nearMissStreak += 1;
           this.combo = Math.min(20, this.combo + 1);
           this.comboTimer = 1.0;
           if (this.combo > this.bestComboRun) this.bestComboRun = this.combo;
 
           const insane = clearanceX < 0.68 || t.oncoming || speedKmh > 210;
           const basePts = insane ? 280 : 150;
-          const cash = insane ? 45 : 25;
+          const cash = 50;
+          const streakBonus = this.nearMissStreak % 5 === 0 ? 100 : 0;
           this.addScore(basePts);
-          this.cashEarned += cash;
+          this.cashEarned += cash + streakBonus;
           this.nitro = Math.min(1, this.nitro + (insane ? 0.24 : 0.14));
           this.focus = Math.min(1, this.focus + (insane ? 0.18 : 0.1));
           this.nearMissPunch = insane ? 0.55 : 0.3;
           this.cameraShake = Math.max(this.cameraShake, insane ? 0.08 : 0.03);
 
-          this.audio.playNearMiss(this.combo, insane);
-          const tag = this.combo > 1 ? `x${this.combo} COMBO` : `+$${cash}`;
-          this.emitCallout(insane ? 'INSANE CUT!' : 'NEAR MISS!', tag, insane ? 'insane' : 'near');
+          this.audio.playNearMiss(this.combo, insane || streakBonus > 0);
+          if (streakBonus > 0) {
+            this.emitCallout(`STREAK x${this.nearMissStreak}!`, `+$${cash}  +$${streakBonus} BONUS`, 'combo');
+          } else {
+            const tag = this.combo > 1 ? `x${this.combo} COMBO • +$${cash}` : `+$${cash}`;
+            this.emitCallout(insane ? 'INSANE CUT!' : 'NEAR MISS!', tag, insane ? 'insane' : 'near');
+          }
         }
       }
     }
@@ -2786,7 +2790,6 @@ export class GameEngine {
    */
   private checkPlayerCarCollisions(
     carSpec: { width: number; length: number },
-    activeMaxSpeed: number,
     brakeInput: number
   ): void {
     const myHalfW = carSpec.width * 0.48;
@@ -2809,15 +2812,14 @@ export class GameEngine {
 
       if (overlapX <= 0 || overlapZ <= 0) continue;
 
-      const rivalSpeedMps = Math.max(0, p.speedKmh / 3.6);
       let bumpVx = 0;
       let bumpDist = 0;
-      let bumpSpeedDelta = 0;
+      const bumpSpeedDelta = 0;
       let sparkX = (this.playerX + rivalPose.x) * 0.5;
       let sparkZ = (this.distanceM - rivalPose.dist) * 0.5;
 
       if (overlapX < overlapZ) {
-        // Side-to-side rubbing / shunting
+        // Side-to-side rubbing / shunting (no speed penalty between players)
         const pushDir = dx > 0 ? 1 : dx < 0 ? -1 : this.playerX > 0 ? -1 : 1;
         const nextX = this.playerX + pushDir * (overlapX + 0.03);
         const clampedX = THREE.MathUtils.clamp(nextX, -roadLimit, roadLimit);
@@ -2826,7 +2828,6 @@ export class GameEngine {
         this.playerX = clampedX;
         this.playerVx = pushDir * Math.max(Math.abs(this.playerVx) * 0.45, 5.2);
         this.rollVisual += -pushDir * 0.035;
-        this.speedMps = Math.max(12, this.speedMps * 0.985);
 
         // If pinned tightly against a guardrail, add slight longitudinal separation so cars never fuse
         if (pinned) {
@@ -2836,25 +2837,16 @@ export class GameEngine {
         }
 
         bumpVx = -pushDir * 5.6;
-        bumpSpeedDelta = -0.6;
         sparkX = rivalPose.x + pushDir * rHalfW;
       } else {
-        // Front / Rear bumper collision
+        // Front / Rear bumper collision (no speed penalty between players)
         if (dDist <= 0) {
-          // My front bumper hit rival's rear bumper — stay cleanly behind rival
           this.distanceM = Math.max(0, this.distanceM - (overlapZ + 0.04));
-          const targetSpd = Math.max(12, Math.min(this.speedMps * 0.88, rivalSpeedMps * 0.96));
-          bumpSpeedDelta = Math.max(1.2, (this.speedMps - rivalSpeedMps) * 0.45);
-          this.speedMps = targetSpd;
           bumpDist = Math.min(0.6, overlapZ * 0.5 + 0.12);
           sparkZ = -myHalfL;
         } else {
-          // Rival rear-ended me — clean forward push (bump draft!)
           this.distanceM = Math.max(0, this.distanceM + (overlapZ + 0.04));
-          const boosted = Math.max(this.speedMps, rivalSpeedMps * 1.02);
-          this.speedMps = Math.min(activeMaxSpeed, boosted);
           bumpDist = -Math.min(0.6, overlapZ * 0.5 + 0.12);
-          bumpSpeedDelta = -1.6;
           sparkZ = myHalfL;
         }
       }

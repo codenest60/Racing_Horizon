@@ -40,8 +40,8 @@ export function drawMultiplayerMinimap(canvas: HTMLCanvasElement, params: Minima
   const roadBottom = h - padBottom;
   const roadH = roadBottom - roadTop;
 
-  // Road background
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  // Road background (translucent glass style)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.52)';
   ctx.beginPath();
   ctx.roundRect(roadLeft, roadTop, roadW, roadH, 8);
   ctx.fill();
@@ -137,7 +137,23 @@ export function drawMultiplayerMinimap(canvas: HTMLCanvasElement, params: Minima
   const centerY = roadTop + roadH * 0.5;
   const maxOffsetY = roadH * 0.43;
 
-  // Draw all friend markers
+  const drawKmTag = (mx: number, my: number, distM: number, color: string) => {
+    const label = `${(Math.max(0, distM) / 1000).toFixed(1)}km`;
+    const placeLeft = mx > roadLeft + roadW * 0.58;
+    ctx.save();
+    ctx.font = '800 9.5px monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = placeLeft ? 'right' : 'left';
+    const tx = placeLeft ? mx - 9 : mx + 9;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(6, 12, 24, 0.92)';
+    ctx.strokeText(label, tx, my);
+    ctx.fillStyle = color;
+    ctx.fillText(label, tx, my);
+    ctx.restore();
+  };
+
+  // Draw all friend markers + (0.0km) readout beside each car
   const friends = mp.players.filter((p) => !p.isSelf);
   for (const p of friends) {
     const pDelta = p.distanceM - myDistanceM;
@@ -175,9 +191,10 @@ export function drawMultiplayerMinimap(canvas: HTMLCanvasElement, params: Minima
       ctx.stroke();
     }
     ctx.restore();
+    drawKmTag(pMapX, pMapY, p.distanceM, p.crashed ? '#fca5a5' : p.role === 'host' ? '#fef08a' : '#f8fafc');
   }
 
-  // Draw YOU marker (always centered vertically)
+  // Draw YOU marker (always centered vertically) + (0.0km) readout
   const myMapX = worldXToMapX(myX);
   ctx.save();
   ctx.translate(myMapX, centerY);
@@ -195,6 +212,7 @@ export function drawMultiplayerMinimap(canvas: HTMLCanvasElement, params: Minima
   ctx.lineWidth = 1.2;
   ctx.stroke();
   ctx.restore();
+  drawKmTag(myMapX, centerY, myDistanceM, '#7dd3fc');
 
   // Top header: rank / gap readout
   ctx.font = 'bold 10px Inter, system-ui, sans-serif';

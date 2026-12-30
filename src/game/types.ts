@@ -15,7 +15,7 @@ export const NITRO_BONUS_KMH = 20; // Max extra speed from nitro
 export const NITRO_BONUS_MPS = NITRO_BONUS_KMH / 3.6;
 export const MP_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const HEART_PRICE = 500;
-export const HEART_DISTANCE_STEP_M = 5000; // 5 km per heart
+export const HEART_DISTANCE_STEP_M = 5000; // 5 km per heart (personal solo Endless only)
 
 /**
  * Escalating life cost per revive within a single Endless run:
@@ -149,7 +149,7 @@ export interface MpHudState {
 
 export type CarModelId =
   | 'corolla_2005'
-  | 'bmw_e34'
+  | 'tesla_model_s'
   | 'jeep_wrangler'
   | 'byd_seal'
   | 'mercedes_s'
@@ -312,9 +312,9 @@ export const CARS: CarSpec[] = [
     glbUrl: '/models/corolla_2005.glb',
   },
   {
-    id: 'bmw_e34',
-    name: 'BMW E34 STANCE',
-    tagline: 'Euro Legend Street Sedan',
+    id: 'tesla_model_s',
+    name: 'TESLA MODEL S',
+    tagline: '2020 Electric Performance Sedan',
     price: 1800,
     baseSpeedKmh: 170,
     baseAccel: 12.8,
@@ -322,14 +322,14 @@ export const CARS: CarSpec[] = [
     baseBraking: 37,
     baseNitroPower: 15.5,
     bodyStyle: 'sedan',
-    interiorAccent: '#3b82f6',
-    enginePitch: 0.88,
-    length: 4.72,
-    width: 1.88,
-    height: 1.4,
-    wheelRadius: 0.33,
-    defaultColor: '#1e293b',
-    glbUrl: '/models/bmw_e34.glb',
+    interiorAccent: '#38bdf8',
+    enginePitch: 1.16,
+    length: 4.97,
+    width: 1.96,
+    height: 1.44,
+    wheelRadius: 0.34,
+    defaultColor: '#e2e8f0',
+    glbUrl: '/models/tesla_model_s.glb',
   },
   {
     id: 'jeep_wrangler',

@@ -41,13 +41,14 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     // RHD (Right-Hand Drive) — steering wheel centered at x ≈ +0.38
     cockpitEye: [0.37, 1.28, -0.32],
   },
-  bmw_e34: {
+  tesla_model_s: {
     rotY: 0,
-    paintMats: ['body_paint'],
-    brakeMats: ['headlight_signal_lights'],
+    paintMats: ['pearl white'],
+    glassMats: ['glass_interior', 'glassinterior', 'glassfade', 'glasstinted', 'glassskybox'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    // Minimal interior GLB (uses custom LHD cockpit fallback)
+    // LHD — steering wheel centered at x ≈ -0.384, clear forward sightline & screen below
+    cockpitEye: [-0.38, 1.12, -0.26],
   },
   jeep_wrangler: {
     rotY: Math.PI,
@@ -87,8 +88,8 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     glassMats: ['window_material'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    // LHD — steering wheel median x ≈ -0.417
-    cockpitEye: [-0.40, 1.38, -0.26],
+    // LHD — positioned forward past left speaker A-pillar & top roof header (minD 0.137m > near 0.12m)
+    cockpitEye: [-0.38, 1.36, -0.40],
   },
   lexus_lc500: {
     rotY: Math.PI,

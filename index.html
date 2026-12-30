@@ -38,7 +38,7 @@
               <span class="name-label">PLAYER NAME</span>
               <input id="menu-player-name" type="text" maxlength="16" placeholder="YOUR NAME" autocomplete="off" />
             </label>
-            <div class="wallet-pill heart-pill" title="Endless Mode Lives (+1 every 5 km)">
+            <div class="wallet-pill heart-pill" title="Solo Endless Lives (+1 every 5 km)">
               <span class="heart-icon">♥</span>
               <span id="menu-lives">0</span>
             </div>
@@ -108,7 +108,7 @@
           <button id="btn-garage-back" class="btn btn-ghost">← BACK</button>
           <h2>GARAGE & TUNING</h2>
           <div class="garage-topbar-right">
-            <div class="wallet-pill heart-pill" title="Endless Mode Lives (+1 every 5 km)">
+            <div class="wallet-pill heart-pill" title="Solo Endless Lives (+1 every 5 km)">
               <span class="heart-icon">♥</span>
               <span id="garage-lives">0</span>
             </div>
@@ -135,7 +135,7 @@
               <small id="garage-life-progress-text">0.00 / 5.00 km</small>
             </div>
             <div class="life-shop-buy">
-              <small class="life-shop-note">Earn +1 ♥ every 5 km driving</small>
+              <small class="life-shop-note">Earn +1 ♥ every 5 km (solo Endless)</small>
               <button id="btn-buy-heart" class="heart-buy-btn">BUY +1 ♥ ($500)</button>
             </div>
           </div>
@@ -307,7 +307,7 @@
               <span class="hud-label">DIST</span>
               <span id="hud-dist" class="hud-value">0m</span>
             </div>
-            <div class="hud-card life-card" id="hud-life-card" title="Lives (+1 ♥ every 5 km)">
+            <div class="hud-card life-card" id="hud-life-card" title="Lives (+1 ♥ every 5 km, solo only)">
               <span class="hud-label">LIFE</span>
               <span class="hud-value"><span class="heart-icon">♥</span> <span id="hud-lives">0</span></span>
               <div class="life-hud-track"><div id="hud-life-fill" class="life-hud-fill"></div></div>
@@ -339,9 +339,10 @@
         </div>
 
         <!-- Live Corner Minimap (Multiplayer / Online 10P) -->
-        <div id="mp-minimap-wrap" class="mp-minimap glass-panel hidden">
-          <canvas id="mp-minimap" width="128" height="196"></canvas>
+        <div id="mp-minimap-wrap" class="mp-minimap hidden">
+          <canvas id="mp-minimap" width="160" height="202"></canvas>
           <div class="mp-mini-meta" id="mp-mini-meta"></div>
+          <div id="mp-pos-board" class="mp-pos-board hidden"></div>
         </div>
 
         <!-- Compact Glass Live Chat (Bottom-Right above Speedometer) -->
@@ -388,7 +389,7 @@
             <span><kbd>T</kbd> Sky</span>
           </div>
 
-          <div class="speed-cluster glass-panel">
+          <div class="speed-cluster">
             <div class="meter-row">
               <div class="mini-meter">
                 <span class="m-label nos">NOS</span>
@@ -482,7 +483,7 @@
             <div class="manual-section">
               <h3>🏁 SCORING &amp; MODES</h3>
               <ul class="manual-list">
-                <li><strong>Near Miss:</strong> Pass close at 80+ km/h for combo &amp; NOS refill</li>
+                <li><strong>Near Miss:</strong> Pass close at 80+ km/h for fixed <strong>$50</strong> (+<strong>$100 bonus</strong> every 5 in a row)</li>
                 <li><strong>Insane Cut:</strong> Super-close pass, oncoming lane, or 210+ km/h</li>
                 <li><strong>Wrong Way:</strong> Drive left lanes in Two-Way mode for <strong>2.5x</strong> bonus</li>
                 <li><strong>Endless / Time Attack:</strong> Solo highway runs</li>
@@ -504,7 +505,7 @@
             <div class="manual-section">
               <h3>🔧 GARAGE, LIVES &amp; AD REWARDS</h3>
               <ul class="manual-list">
-                <li><strong>Life System (Endless):</strong> Earn <strong>+1 ♥</strong> every <strong>5 km</strong> driven, or buy <strong>1 ♥ for $500</strong> in the Garage</li>
+                <li><strong>Life System (Solo Endless):</strong> Earn <strong>+1 ♥</strong> every <strong>5 km</strong> driven in personal Endless mode, or buy <strong>1 ♥ for $500</strong> in the Garage</li>
                 <li><strong>Revive Cost:</strong> 2nd chance = <strong>1 ♥</strong>, 3rd = <strong>3 ♥</strong>, 4th = <strong>6 ♥</strong>, 5th = <strong>9 ♥</strong> (multiples of 3)</li>
                 <li>When crashed in Endless, use <strong>♥ Lives</strong> <em>or</em> watch a short <strong>▶ AD</strong> to keep playing</li>
                 <li>Unlock cars &amp; upgrade stats with cash or <strong>▶ AD</strong> in the Garage</li>

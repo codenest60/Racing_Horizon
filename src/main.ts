@@ -37,6 +37,7 @@ const manualOverlay = $('manual-overlay');
 const adOverlay = $('ad-overlay');
 const carBuyModal = $('car-buy-modal');
 const mpMinimapWrap = $('mp-minimap-wrap');
+const mpPosBoard = $('mp-pos-board');
 
 let adTimerId: number | null = null;
 let adPendingReward: (() => void) | null = null;
@@ -609,6 +610,7 @@ function updateHud(h: HudSnapshot): void {
     });
     const remKm = Math.max(0, (h.online.targetDistanceM - h.distanceM) / 1000).toFixed(2);
     $('mp-mini-meta').textContent = `${remKm} KM LEFT`;
+    mpPosBoard.classList.add('hidden');
   } else if (showMpMap) {
     drawMultiplayerMinimap(mpMinimapCanvas, {
       myX: engine.getPlayerX(),
@@ -622,6 +624,36 @@ function updateHud(h: HudSnapshot): void {
       ? `TIME ${Math.ceil(h.timeRemaining)}s`
       : 'INFINITY';
     $('mp-mini-meta').textContent = modeLabel;
+
+    // Compact transparent live Position Board (sorted by distance covered)
+    const sorted = [...h.mp.players].sort((a, b) => {
+      const da = a.isSelf ? h.distanceM : a.distanceM;
+      const db = b.isSelf ? h.distanceM : b.distanceM;
+      return db - da;
+    });
+    mpPosBoard.innerHTML = '';
+    sorted.forEach((p, idx) => {
+      const distM = p.isSelf ? h.distanceM : p.distanceM;
+      const row = document.createElement('div');
+      row.className = `mp-pos-row${p.isSelf ? ' is-self' : ''}${p.crashed ? ' is-crashed' : ''}`;
+      const rank = document.createElement('span');
+      rank.className = 'mp-pos-rank';
+      rank.textContent = `#${idx + 1}`;
+      const dot = document.createElement('span');
+      dot.className = 'mp-pos-dot';
+      dot.style.background = p.crashed ? '#ef4444' : p.isSelf ? '#38bdf8' : p.role === 'host' ? '#facc15' : p.paintHex || '#f97316';
+      const name = document.createElement('span');
+      name.className = 'mp-pos-name';
+      name.textContent = p.isSelf ? 'YOU' : (p.name || 'PLAYER').toUpperCase().slice(0, 8);
+      const km = document.createElement('span');
+      km.className = 'mp-pos-km';
+      km.textContent = `${(Math.max(0, distM) / 1000).toFixed(1)}km`;
+      row.append(rank, dot, name, km);
+      mpPosBoard.appendChild(row);
+    });
+    mpPosBoard.classList.remove('hidden');
+  } else {
+    mpPosBoard.classList.add('hidden');
   }
 
   // Combo card
