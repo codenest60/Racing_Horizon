@@ -145,6 +145,9 @@ export interface MpHudState {
   myRank: number;
   rematchRequested: boolean;
   opponentRematchRequested: boolean;
+  voiceMicOn: boolean;
+  voiceError: string;
+  speakingIds: string[];
 }
 
 export type CarModelId =
@@ -313,8 +316,8 @@ export const CARS: CarSpec[] = [
   },
   {
     id: 'tesla_model_s',
-    name: 'TESLA MODEL S',
-    tagline: '2020 Electric Performance Sedan',
+    name: 'TESLA MODEL S PLAID',
+    tagline: '2023 Tri-Motor Electric Sedan',
     price: 1800,
     baseSpeedKmh: 170,
     baseAccel: 12.8,
@@ -327,7 +330,7 @@ export const CARS: CarSpec[] = [
     length: 4.97,
     width: 1.96,
     height: 1.44,
-    wheelRadius: 0.34,
+    wheelRadius: 0.35,
     defaultColor: '#e2e8f0',
     glbUrl: '/models/tesla_model_s.glb',
   },

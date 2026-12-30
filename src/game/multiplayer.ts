@@ -105,6 +105,34 @@ export interface MpErrorMsg {
   message: string;
 }
 
+export interface MpRtcOfferMsg {
+  type: 'rtc-offer';
+  fromId: string;
+  targetId: string;
+  sdp: RTCSessionDescriptionInit;
+}
+
+export interface MpRtcAnswerMsg {
+  type: 'rtc-answer';
+  fromId: string;
+  targetId: string;
+  sdp: RTCSessionDescriptionInit;
+}
+
+export interface MpRtcIceMsg {
+  type: 'rtc-ice';
+  fromId: string;
+  targetId: string;
+  candidate: RTCIceCandidateInit;
+}
+
+export interface MpVoiceStateMsg {
+  type: 'voice-state';
+  playerId: string;
+  enabled: boolean;
+  speaking: boolean;
+}
+
 export type MpMessage =
   | MpHelloMsg
   | MpRosterMsg
@@ -118,7 +146,11 @@ export type MpMessage =
   | MpTrafficLaunchMsg
   | MpLeaveMsg
   | MpHostClosedMsg
-  | MpErrorMsg;
+  | MpErrorMsg
+  | MpRtcOfferMsg
+  | MpRtcAnswerMsg
+  | MpRtcIceMsg
+  | MpVoiceStateMsg;
 
 interface BroadcastEnvelope {
   senderId: string;

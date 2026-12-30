@@ -43,13 +43,13 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     cockpitEye: [0.37, 1.28, -0.32],
   },
   tesla_model_s: {
-    rotY: 0,
-    paintMats: ['pearl white'],
-    glassMats: ['glass_interior', 'glassinterior', 'glassfade', 'glasstinted', 'glassskybox'],
+    rotY: Math.PI,
+    paintMats: ['car_paint'],
+    glassMats: ['car_glass'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    // LHD — steering wheel centered at x ≈ -0.384, clear forward sightline & screen below
-    cockpitEye: [-0.38, 1.12, -0.26],
+    // LHD — 2023 Model S Plaid driver side x ≈ -0.39, clear forward windshield view
+    cockpitEye: [-0.39, 1.14, -0.26],
   },
   jeep_wrangler: {
     rotY: Math.PI,

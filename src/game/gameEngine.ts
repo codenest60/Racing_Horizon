@@ -15,6 +15,7 @@ import { RivalSmoother } from './rivalSmoother';
 import { loadSave, persistSave } from './storage';
 import { createTextureBundle, type TextureBundle } from './textures';
 import { TrafficSystem } from './trafficSystem';
+import { VoiceChat, type VoiceSignalPayload } from './voiceChat';
 import {
   CARS,
   getCarById,
@@ -212,6 +213,7 @@ export class GameEngine {
   private mpRematchRequested = false;
   private mpOppRematchRequested = false;
   private mpSendAccum = 0;
+  private readonly voice: VoiceChat;
   private mpCarPool: RivalCarSlot[] = [];
   private selfTagSprite: THREE.Sprite | null = null;
   private selfTagCanvas: HTMLCanvasElement | null = null;
@@ -286,6 +288,12 @@ export class GameEngine {
     this.world = new WorldSystem(this.scene, this.textures);
     this.traffic = new TrafficSystem(this.scene, this.textures.glowSprite);
 
+    this.voice = new VoiceChat({
+      sendTo: (targetId, msg) => this.mpClient.sendTo(targetId, msg),
+      broadcast: (msg) => this.mpClient.send(msg),
+      onChange: () => this.emitHud(),
+    });
+
     this.mpClient = new MultiplayerClient({
       onStatus: (status, message, transport) => {
         this.mpStatus = status;
@@ -300,6 +308,7 @@ export class GameEngine {
         this.mpPlayers.delete(playerId);
         this.mpSmoother.delete(playerId);
         this.mpLatestPose.delete(playerId);
+        this.voice.removePeer(playerId);
         this.syncPrimaryOpponentSummary();
         if (this.mpActive && (this.phase === 'playing' || this.phase === 'countdown')) {
           const remainingOthers = Array.from(this.mpPlayers.values()).filter((p) => !p.isSelf);
@@ -521,6 +530,7 @@ export class GameEngine {
       this.selfTagTex = null;
     }
     this.mpClient.disconnect(true);
+    this.voice.stopSession();
     this.onlineRoom.leave();
     this.removeOpponentCar();
     this.clearOnlineCarPool();
@@ -602,6 +612,8 @@ export class GameEngine {
       this.cycleTheme();
     } else if (code === 'KeyM') {
       this.toggleMute();
+    } else if (code === 'KeyV' && this.mpActive) {
+      void this.toggleVoiceMic();
     } else if (code === 'KeyH') {
       this.triggerHorn();
     } else if (code === 'KeyF') {
@@ -815,7 +827,22 @@ export class GameEngine {
     this.callbacks.onHostClosed?.(message || HOST_CLOSED_DEFAULT_MSG);
   }
 
+  public toggleVoiceMic(): Promise<boolean> {
+    if (!this.mpActive) return Promise.resolve(false);
+    this.audio.unlock();
+    this.voice.startSession(this.mpClient.playerId);
+    this.syncVoicePeers();
+    return this.voice.toggleMic();
+  }
+
+  private syncVoicePeers(): void {
+    if (!this.mpActive) return;
+    this.voice.startSession(this.mpClient.playerId);
+    this.voice.syncPeers(Array.from(this.mpPlayers.keys()));
+  }
+
   private finishLeavingMpToMenu(): void {
+    this.voice.stopSession();
     this.mpActive = false;
     this.mpMatchStarted = false;
     this.mpPlayers.clear();
@@ -1155,6 +1182,7 @@ export class GameEngine {
       paintHex: this.getCurrentPaint(),
     });
     this.syncSelfIntoMpPlayers(0);
+    this.syncVoicePeers();
     this.emitHud();
     return code;
   }
@@ -1188,6 +1216,7 @@ export class GameEngine {
       paintHex: this.getCurrentPaint(),
     });
     this.syncSelfIntoMpPlayers(0);
+    this.syncVoicePeers();
     this.emitHud();
   }
 
@@ -1327,6 +1356,18 @@ export class GameEngine {
   }
 
   private handleMpMessage(msg: MpMessage): void {
+    if (
+      msg.type === 'rtc-offer' ||
+      msg.type === 'rtc-answer' ||
+      msg.type === 'rtc-ice' ||
+      msg.type === 'voice-state'
+    ) {
+      if (!this.mpActive) return;
+      this.voice.startSession(this.mpClient.playerId);
+      void this.voice.handleSignal(msg as VoiceSignalPayload);
+      return;
+    }
+
     if (msg.type === 'roster') {
       this.mpConfig = { ...msg.config };
       this.mpMatchStarted = msg.started;
@@ -1341,6 +1382,7 @@ export class GameEngine {
         }
       }
       this.syncPrimaryOpponentSummary();
+      this.syncVoicePeers();
       this.emitHud();
       return;
     }
@@ -1371,6 +1413,7 @@ export class GameEngine {
         this.mpLatestPose.set(msg.playerId, { x: LANE_CENTERS[3], dist: 0 });
       }
       this.syncPrimaryOpponentSummary();
+      this.syncVoicePeers();
       if (this.mpClient.role === 'host') {
         this.mpClient.send({ type: 'config', config: this.mpConfig });
         this.mpClient.send({
@@ -3390,6 +3433,9 @@ export class GameEngine {
         myRank: this.mpActive ? this.getMpMyRank() : 1,
         rematchRequested: this.mpRematchRequested,
         opponentRematchRequested: this.mpOppRematchRequested,
+        voiceMicOn: this.mpActive && this.voice.isMicEnabled(),
+        voiceError: this.mpActive ? this.voice.getError() : '',
+        speakingIds: this.mpActive ? this.voice.getSpeakingIds() : [],
       } satisfies MpHudState,
       online: {
         active: this.onlineActive,

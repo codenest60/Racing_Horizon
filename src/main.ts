@@ -385,6 +385,15 @@ function updateHud(h: HudSnapshot): void {
   $('btn-hud-theme').classList.toggle('hidden', h.mp.active);
   $('btn-hud-theme').textContent = THEME_EMOJI[h.theme];
   $('btn-hud-mute').textContent = h.muted ? '🔇' : '🔊';
+  const hudMicBtn = $('btn-hud-mic');
+  hudMicBtn.classList.toggle('hidden', !h.mp.active);
+  if (h.mp.active) {
+    const mySpeaking = h.mp.speakingIds.includes(h.mp.players.find((p) => p.isSelf)?.id ?? '');
+    hudMicBtn.textContent = h.mp.voiceMicOn ? (mySpeaking ? '🎙️' : '🎤') : '🔇';
+    hudMicBtn.classList.toggle('active', h.mp.voiceMicOn);
+    hudMicBtn.classList.toggle('speaking', mySpeaking);
+    hudMicBtn.title = h.mp.voiceError || (h.mp.voiceMicOn ? 'Mic ON — click or press V to mute' : 'Mic OFF — click or press V to talk');
+  }
 
   // Time Attack / Multiplayer / Online 10P HUD card
   const timerCard = $('hud-timer-card');
@@ -448,6 +457,14 @@ function updateHud(h: HudSnapshot): void {
     const closeBtn = $('btn-mp-close-game');
     closeBtn.classList.toggle('hidden', !isHost);
 
+    const lobbyMicBtn = $('btn-mp-mic');
+    lobbyMicBtn.textContent = mp.voiceError
+      ? `⚠ ${mp.voiceError}`
+      : mp.voiceMicOn
+        ? '🎙️ MIC ON'
+        : '🎤 MIC OFF';
+    lobbyMicBtn.classList.toggle('active', mp.voiceMicOn);
+
     // Roster of Host + Friends
     const totalCount = mp.players.length;
     $('mp-player-count').textContent = `${totalCount} / ${MP_MAX_PLAYERS}`;
@@ -464,7 +481,8 @@ function updateHud(h: HudSnapshot): void {
       pDot.style.background = p.role === 'host' ? '#facc15' : p.isSelf ? '#38bdf8' : p.paintHex;
       const pName = document.createElement('span');
       const carName = CARS.find((c) => c.id === p.carId)?.name ?? p.carId.toUpperCase();
-      pName.textContent = `${p.name}${p.isSelf ? ' (YOU)' : ''} • ${carName}`;
+      const isSpeaking = mp.speakingIds.includes(p.id);
+      pName.textContent = `${isSpeaking ? '🔊 ' : ''}${p.name}${p.isSelf ? ' (YOU)' : ''} • ${carName}`;
       left.append(pDot, pName);
 
       const tag = document.createElement('span');
@@ -644,7 +662,8 @@ function updateHud(h: HudSnapshot): void {
       dot.style.background = p.crashed ? '#ef4444' : p.isSelf ? '#38bdf8' : p.role === 'host' ? '#facc15' : p.paintHex || '#f97316';
       const name = document.createElement('span');
       name.className = 'mp-pos-name';
-      name.textContent = p.isSelf ? 'YOU' : (p.name || 'PLAYER').toUpperCase().slice(0, 8);
+      const speaking = h.mp.speakingIds.includes(p.id);
+      name.textContent = `${speaking ? '🔊 ' : ''}${p.isSelf ? 'YOU' : (p.name || 'PLAYER').toUpperCase().slice(0, 8)}`;
       const km = document.createElement('span');
       km.className = 'mp-pos-km';
       km.textContent = `${(Math.max(0, distM) / 1000).toFixed(1)}km`;
@@ -1153,6 +1172,8 @@ $('btn-mp-rematch').addEventListener('click', () => engine.requestMpRematch());
 $('btn-hud-cam').addEventListener('click', () => engine.cycleCamera());
 $('btn-hud-theme').addEventListener('click', () => engine.cycleTheme());
 $('btn-hud-mute').addEventListener('click', () => engine.toggleMute());
+$('btn-hud-mic').addEventListener('click', () => { void engine.toggleVoiceMic(); });
+$('btn-mp-mic').addEventListener('click', () => { void engine.toggleVoiceMic(); });
 $('btn-hud-pause').addEventListener('click', () => engine.pause());
 
 // Wire Pause modal
