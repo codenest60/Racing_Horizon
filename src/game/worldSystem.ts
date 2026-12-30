@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import { BIRD_PALETTES, createColorfulBird, type BirdRig } from './birdBuilder';
-import { loadGlbCached } from './glbCarLoader';
 import { buildRoadTexture, type TextureBundle } from './textures';
 import { ROAD_WIDTH, type EnvironmentTheme, type TrafficMode } from './types';
 
-export type WorldBiome = 'valley' | 'jungle' | 'desert';
+export type WorldBiome = 'valley' | 'jungle';
 
 interface AnimatedAnimal {
   group: THREE.Group;
@@ -42,12 +41,10 @@ interface WorldSegment {
   group: THREE.Group;
   valleyGroup: THREE.Group;
   jungleGroup: THREE.Group;
-  desertGroup: THREE.Group;
   valleyBirdsGroup: THREE.Group;
   jungleBirdsGroup: THREE.Group;
   valleySign?: THREE.Mesh;
   jungleSign?: THREE.Mesh;
-  desertSign?: THREE.Mesh;
   turbineRotors: { rotor: THREE.Group; speed: number }[];
   animals: AnimatedAnimal[];
   valleyBirds: AnimatedTreeBird[];
@@ -61,11 +58,9 @@ interface WorldSegment {
 
 const SEGMENT_LENGTH = 70;
 const SEGMENT_COUNT = 8;
-const BIOME_CYCLE_M = 20000;
+const BIOME_CYCLE_M = 16000;
 const JUNGLE_START_M = 8000;
 const JUNGLE_END_M = 14000;
-const DESERT_START_M = 14000;
-const DESERT_END_M = 20000;
 
 export class WorldSystem {
   public readonly group = new THREE.Group();
@@ -87,19 +82,11 @@ export class WorldSystem {
   private animTime = 0;
   private jungleSignTex: THREE.CanvasTexture;
   private valleySignTex: THREE.CanvasTexture;
-  private desertSignTex: THREE.CanvasTexture;
-  private sandTex: THREE.CanvasTexture;
   private giraffeCoatTex: THREE.CanvasTexture;
   private readonly baseFogColor = new THREE.Color('#c8e4fa');
   private readonly jungleFogColor = new THREE.Color('#b6dec1');
-  private readonly desertFogColor = new THREE.Color('#edd2a4');
   private readonly baseGrassTint = new THREE.Color('#ffffff');
   private readonly jungleGrassTint = new THREE.Color('#c4e8a4');
-  private readonly desertSandTint = new THREE.Color('#f4d6a0');
-  private readonly desertRockMat = new THREE.MeshStandardMaterial({ color: '#b46941', roughness: 0.94 });
-  private readonly desertDuneMat = new THREE.MeshStandardMaterial({ color: '#e6be7e', roughness: 0.96, metalness: 0.02 });
-  private readonly _tmpFogColor = new THREE.Color();
-  private readonly _tmpGroundTint = new THREE.Color();
   private readonly pineTrunkGeo = new THREE.CylinderGeometry(0.16, 0.32, 2.4, 8);
   private readonly pineTrunkMat = new THREE.MeshStandardMaterial({ color: '#4e3524', roughness: 0.92 });
   private readonly pineTierGeos: THREE.BufferGeometry[] = [];
@@ -202,9 +189,6 @@ export class WorldSystem {
 
     this.jungleSignTex = this.buildJungleSignTexture();
     this.valleySignTex = this.buildValleySignTexture();
-    this.desertSignTex = this.buildDesertSignTexture();
-    this.sandTex = this.buildDesertSandTexture();
-    this.desertDuneMat.map = this.sandTex;
     this.giraffeCoatTex = this.buildGiraffeCoatTexture();
 
     // Precompute shared unit-scale scalloped pine tree tiers once (cuts ~250 redundant geometries/materials!)
@@ -266,7 +250,6 @@ export class WorldSystem {
     this.group.add(this.rainSystem);
 
     this.applyTheme('day', 'twoway');
-    this.loadEnvironmentGlbs();
   }
 
   // ===== MATHEMATICAL / PARAMETRIC SCULPTING HELPERS =====
@@ -494,203 +477,30 @@ export class WorldSystem {
     return tex;
   }
 
-  private buildDesertSignTexture(): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d')!;
-    const grad = ctx.createLinearGradient(0, 0, 512, 128);
-    grad.addColorStop(0, '#78350f');
-    grad.addColorStop(1, '#b45309');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 128);
-    ctx.strokeStyle = '#fde68a';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, 496, 112);
-    ctx.fillStyle = '#fef3c7';
-    ctx.font = 'bold 42px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('SUNBURST DUNES', 256, 62);
-    ctx.fillStyle = '#fdba74';
-    ctx.font = 'bold 22px sans-serif';
-    ctx.fillText('DESERT HIGHWAY', 256, 98);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  private buildDesertSandTexture(): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#dfba7c';
-    ctx.fillRect(0, 0, 256, 256);
-    // Soft wind-blown sand ripples
-    for (let y = 0; y < 256; y += 8) {
-      const alpha = 0.08 + Math.sin(y * 0.25) * 0.04;
-      ctx.fillStyle = y % 16 === 0 ? `rgba(255, 244, 214, ${alpha.toFixed(3)})` : `rgba(161, 108, 48, ${alpha.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      for (let x = 0; x <= 256; x += 32) {
-        ctx.lineTo(x, y + Math.sin((x / 256) * Math.PI * 2 + y * 0.1) * 3);
-      }
-      ctx.lineTo(256, y + 5);
-      ctx.lineTo(0, y + 5);
-      ctx.closePath();
-      ctx.fill();
-    }
-    // Fine grain speckles
-    for (let i = 0; i < 650; i++) {
-      const sx = Math.random() * 256;
-      const sy = Math.random() * 256;
-      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,250,235,0.22)' : 'rgba(130,85,35,0.2)';
-      ctx.fillRect(sx, sy, 2, 2);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(8, 4);
-    return tex;
-  }
-
-  private normalizeEnvProp(source: THREE.Object3D, targetHeight: number): THREE.Group {
-    const clone = source.clone(true);
-    clone.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.castShadow = false;
-      obj.receiveShadow = false;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      const next = mats.map((m) => {
-        if (m instanceof THREE.MeshPhysicalMaterial) {
-          return new THREE.MeshStandardMaterial({
-            name: m.name,
-            color: m.color.clone(),
-            map: m.map ?? null,
-            normalMap: m.normalMap ?? null,
-            roughnessMap: m.roughnessMap ?? null,
-            metalnessMap: m.metalnessMap ?? null,
-            roughness: Math.max(0.55, m.roughness),
-            metalness: Math.min(0.25, m.metalness),
-            alphaTest: m.alphaTest,
-            transparent: m.transparent,
-            opacity: m.opacity,
-            side: m.side,
-          });
-        }
-        return m;
-      });
-      obj.material = Array.isArray(obj.material) ? next : next[0];
-    });
-    const wrap = new THREE.Group();
-    wrap.add(clone);
-    wrap.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(wrap);
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    box.getSize(size);
-    box.getCenter(center);
-    const scale = targetHeight / Math.max(0.001, size.y);
-    clone.scale.setScalar(scale);
-    clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-    return wrap;
-  }
-
-  private loadEnvironmentGlbs(): void {
-    const scatter = (
-      url: string,
-      biome: WorldBiome,
-      targetHeight: [number, number],
-      perSide: number,
-      distRange: [number, number],
-      segStep = 1,
-      segOffset = 0,
-      rotOffsetY = 0
-    ) => {
-      loadGlbCached(url)
-        .then((gltf) => {
-          const proto = gltf.scene;
-          this.segments.forEach((seg, idx) => {
-            if ((idx + segOffset) % segStep !== 0) return;
-            const targetGroup =
-              biome === 'valley' ? seg.valleyGroup : biome === 'jungle' ? seg.jungleGroup : seg.desertGroup;
-            for (const side of [-1, 1]) {
-              for (let i = 0; i < perSide; i++) {
-                const h = targetHeight[0] + Math.random() * (targetHeight[1] - targetHeight[0]);
-                const prop = this.normalizeEnvProp(proto, h);
-                const xOff = distRange[0] + Math.random() * (distRange[1] - distRange[0]);
-                const zOff = (Math.random() - 0.5) * (SEGMENT_LENGTH - 12);
-                prop.position.set(side * (ROAD_WIDTH * 0.5 + xOff), -0.02, zOff);
-                prop.rotation.y = rotOffsetY + Math.random() * Math.PI * 2;
-                targetGroup.add(prop);
-              }
-            }
-          });
-        })
-        .catch(() => {
-          // Non-fatal: procedural props keep highway rich if an asset fails to load
-        });
-    };
-
-    // Valley biome: majestic realistic old trees
-    scatter('/environment/old_tree.glb', 'valley', [8.5, 11.5], 1, [14, 34], 2, 0);
-
-    // Jungle biome: mossy elder trees & wooden stilt houses
-    scatter('/environment/mossbound_tree.glb', 'jungle', [8.0, 11.0], 1, [13, 30], 2, 0);
-    scatter('/environment/stilt_house.glb', 'jungle', [5.6, 7.2], 1, [18, 32], 3, 1);
-
-    // Desert biome: saguaro cacti, barbary figs, tree skeletons, adobe mud houses & wooden wagons
-    scatter('/environment/saguaro_cactus.glb', 'desert', [4.5, 6.8], 2, [5.5, 22], 1, 0);
-    scatter('/environment/barbary_fig.glb', 'desert', [1.5, 2.5], 2, [4.5, 15], 1, 0);
-    scatter('/environment/desert_tree_skeleton.glb', 'desert', [4.8, 7.4], 1, [11, 28], 2, 1);
-    scatter('/environment/mud_house.glb', 'desert', [4.2, 5.8], 1, [17, 32], 2, 0);
-    scatter('/environment/desert_wagon.glb', 'desert', [2.5, 3.2], 1, [10, 20], 3, 2);
-  }
-
   public getBiomeAtDistance(distanceM: number): WorldBiome {
     const d = ((distanceM % BIOME_CYCLE_M) + BIOME_CYCLE_M) % BIOME_CYCLE_M;
-    if (d >= DESERT_START_M && d < DESERT_END_M) return 'desert';
-    if (d >= JUNGLE_START_M && d < JUNGLE_END_M) return 'jungle';
-    return 'valley';
+    return d >= JUNGLE_START_M && d < JUNGLE_END_M ? 'jungle' : 'valley';
   }
 
-  private getBiomeBlendAtDistance(distanceM: number, startM: number, endM: number): number {
+  private getJungleBlendAtDistance(distanceM: number): number {
     const d = ((distanceM % BIOME_CYCLE_M) + BIOME_CYCLE_M) % BIOME_CYCLE_M;
     const ramp = 500;
-    const distFromStart = ((d - startM + BIOME_CYCLE_M) % BIOME_CYCLE_M);
-    const span = endM - startM;
-    if (distFromStart < span) {
-      if (distFromStart < ramp) return THREE.MathUtils.clamp((distFromStart + ramp) / (ramp * 2), 0, 1);
-      if (distFromStart > span - ramp) return THREE.MathUtils.clamp((span - distFromStart + ramp) / (ramp * 2), 0, 1);
-      return 1;
+    if (d < JUNGLE_START_M - ramp || d >= JUNGLE_END_M + ramp) return 0;
+    if (d >= JUNGLE_START_M + ramp && d < JUNGLE_END_M - ramp) return 1;
+    if (d < JUNGLE_START_M + ramp) {
+      return THREE.MathUtils.clamp((d - (JUNGLE_START_M - ramp)) / (ramp * 2), 0, 1);
     }
-    const distToStart = ((startM - d + BIOME_CYCLE_M) % BIOME_CYCLE_M);
-    if (distToStart < ramp) return THREE.MathUtils.clamp((ramp - distToStart) / (ramp * 2), 0, 1);
-    const distPastEnd = ((d - endM + BIOME_CYCLE_M) % BIOME_CYCLE_M);
-    if (distPastEnd < ramp) return THREE.MathUtils.clamp((ramp - distPastEnd) / (ramp * 2), 0, 1);
-    return 0;
+    return THREE.MathUtils.clamp((JUNGLE_END_M + ramp - d) / (ramp * 2), 0, 1);
   }
 
   private applySegmentBiome(seg: WorldSegment, biome: WorldBiome): void {
     if (seg.biome === biome) return;
     seg.biome = biome;
-    const isValley = biome === 'valley';
     const isJungle = biome === 'jungle';
-    const isDesert = biome === 'desert';
-    seg.valleyGroup.visible = isValley;
+    seg.valleyGroup.visible = !isJungle;
     seg.jungleGroup.visible = isJungle;
-    seg.desertGroup.visible = isDesert;
-    if (seg.valleySign) seg.valleySign.visible = isValley;
+    if (seg.valleySign) seg.valleySign.visible = !isJungle;
     if (seg.jungleSign) seg.jungleSign.visible = isJungle;
-    if (seg.desertSign) seg.desertSign.visible = isDesert;
-    const targetMap = isDesert ? this.sandTex : this.grassTextures[this.currentTheme];
-    for (const gm of seg.grassMats) {
-      if (gm.map !== targetMap) {
-        gm.map = targetMap;
-        gm.needsUpdate = true;
-      }
-    }
   }
 
   public resetBiome(): void {
@@ -1360,16 +1170,13 @@ export class WorldSystem {
     const segGroup = new THREE.Group();
     const valleyGroup = new THREE.Group();
     const jungleGroup = new THREE.Group();
-    const desertGroup = new THREE.Group();
     const valleyBirdsGroup = new THREE.Group();
     const jungleBirdsGroup = new THREE.Group();
     valleyGroup.add(valleyBirdsGroup);
     jungleGroup.add(jungleBirdsGroup);
     jungleGroup.visible = false;
-    desertGroup.visible = false;
     segGroup.add(valleyGroup);
     segGroup.add(jungleGroup);
-    segGroup.add(desertGroup);
 
     const turbineRotors: WorldSegment['turbineRotors'] = [];
     const animals: AnimatedAnimal[] = [];
@@ -1380,7 +1187,6 @@ export class WorldSystem {
     const grassMats: THREE.MeshStandardMaterial[] = [];
     let valleySign: THREE.Mesh | undefined;
     let jungleSign: THREE.Mesh | undefined;
-    let desertSign: THREE.Mesh | undefined;
 
     // Smooth highway asphalt slab
     const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, SEGMENT_LENGTH), this.roadMat);
@@ -1572,33 +1378,6 @@ export class WorldSystem {
         jungleGroup.add(elephant.group);
         animals.push(elephant);
       }
-      // ==================== DESERT BIOME PROCEDURAL DUNES & ROCKS ====================
-      // Low golden dunes & terracotta boulders appear instantly while desert GLB props load
-      for (let dn = 0; dn < 2; dn++) {
-        const dune = new THREE.Mesh(
-          new THREE.SphereGeometry(11 + Math.random() * 7, 14, 10),
-          this.desertDuneMat
-        );
-        dune.scale.set(1.85, 0.24 + Math.random() * 0.14, 1.35);
-        dune.position.set(
-          side * (ROAD_WIDTH * 0.5 + 19 + dn * 22 + Math.random() * 8),
-          -1.6,
-          (dn - 0.5) * 32 + (Math.random() - 0.5) * 10
-        );
-        desertGroup.add(dune);
-      }
-      for (let dr = 0; dr < 3; dr++) {
-        const rSize = 0.85 + Math.random() * 1.35;
-        const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(rSize, 0), this.desertRockMat);
-        boulder.scale.set(1.3 + Math.random() * 0.4, 0.65 + Math.random() * 0.35, 1.0 + Math.random() * 0.4);
-        boulder.position.set(
-          side * (ROAD_WIDTH * 0.5 + 4.8 + Math.random() * 18),
-          rSize * 0.25,
-          (dr - 1) * 20 + (Math.random() - 0.5) * 8
-        );
-        boulder.rotation.set(Math.random() * 0.5, Math.random() * Math.PI, Math.random() * 0.3);
-        desertGroup.add(boulder);
-      }
     }
 
     // Overhead area signboard reduced to 1 per full 560m horizon cycle (cleaner uncluttered view!)
@@ -1629,26 +1408,16 @@ export class WorldSystem {
       jungleSign.position.set(0, 8.3, 0.28);
       jungleSign.visible = false;
       segGroup.add(jungleSign);
-
-      desertSign = new THREE.Mesh(
-        new THREE.BoxGeometry(9.8, 2.4, 0.2),
-        new THREE.MeshStandardMaterial({ map: this.desertSignTex, roughness: 0.55 })
-      );
-      desertSign.position.set(0, 8.3, 0.28);
-      desertSign.visible = false;
-      segGroup.add(desertSign);
     }
 
     return {
       group: segGroup,
       valleyGroup,
       jungleGroup,
-      desertGroup,
       valleyBirdsGroup,
       jungleBirdsGroup,
       valleySign,
       jungleSign,
-      desertSign,
       turbineRotors,
       animals,
       valleyBirds,
@@ -1702,9 +1471,7 @@ export class WorldSystem {
       skyMat.map = this.textures.skyDay;
       this.baseFogColor.set('#c8e4fa');
       this.jungleFogColor.set('#b8dfc0');
-      this.desertFogColor.set('#edd2a4');
       this.jungleGrassTint.set('#c4e8a4');
-      this.desertSandTint.set('#f6ddb0');
       this.scene.background = new THREE.Color('#c8e4fa');
       this.scene.fog = new THREE.Fog('#c8e4fa', 105, 360);
       this.hemiLight.color.set('#e0f2fe');
@@ -1723,9 +1490,7 @@ export class WorldSystem {
       skyMat.map = this.textures.skySunset;
       this.baseFogColor.set('#d9785f');
       this.jungleFogColor.set('#c58754');
-      this.desertFogColor.set('#d98752');
       this.jungleGrassTint.set('#d8c892');
-      this.desertSandTint.set('#e5b07c');
       this.scene.background = new THREE.Color('#d9785f');
       this.scene.fog = new THREE.Fog('#d9785f', 82, 310);
       this.hemiLight.color.set('#fde68a');
@@ -1744,9 +1509,7 @@ export class WorldSystem {
       skyMat.map = this.textures.skyNight;
       this.baseFogColor.set('#081124');
       this.jungleFogColor.set('#071d18');
-      this.desertFogColor.set('#1a141f');
       this.jungleGrassTint.set('#8dc8a0');
-      this.desertSandTint.set('#8b7862');
       this.scene.background = new THREE.Color('#081124');
       this.scene.fog = new THREE.Fog('#081124', 58, 250);
       this.hemiLight.color.set('#38bdf8');
@@ -1766,9 +1529,8 @@ export class WorldSystem {
 
     const isNight = theme === 'night';
     for (const seg of this.segments) {
-      const targetMap = seg.biome === 'desert' ? this.sandTex : this.grassTextures[theme];
       for (const gm of seg.grassMats) {
-        gm.map = targetMap;
+        gm.map = this.grassTextures[theme];
         gm.needsUpdate = true;
       }
       for (const bulb of seg.lampBulbs) {
@@ -1901,18 +1663,10 @@ export class WorldSystem {
     const moveZ = speedMps * dt;
     const totalLen = SEGMENT_LENGTH * SEGMENT_COUNT;
 
-    // Smooth atmospheric fog & ground tint transition across Valley -> Jungle -> Desert
-    const jungleBlend = this.getBiomeBlendAtDistance(distanceM, JUNGLE_START_M, JUNGLE_END_M);
-    const desertBlend = this.getBiomeBlendAtDistance(distanceM, DESERT_START_M, DESERT_END_M);
-    this._tmpFogColor.copy(this.baseFogColor);
-    if (jungleBlend > 0) this._tmpFogColor.lerp(this.jungleFogColor, jungleBlend);
-    if (desertBlend > 0) this._tmpFogColor.lerp(this.desertFogColor, desertBlend);
-    this._tmpGroundTint.copy(this.baseGrassTint);
-    if (jungleBlend > 0) this._tmpGroundTint.lerp(this.jungleGrassTint, jungleBlend);
-    if (desertBlend > 0) this._tmpGroundTint.lerp(this.desertSandTint, desertBlend);
-
+    // Smooth atmospheric fog & lush emerald grass tint transition as player approaches/leaves Jungle Zone
+    const jungleBlend = this.getJungleBlendAtDistance(distanceM);
     if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.color.copy(this._tmpFogColor);
+      this.scene.fog.color.lerpColors(this.baseFogColor, this.jungleFogColor, jungleBlend);
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.copy(this.scene.fog.color);
       }
@@ -1922,19 +1676,15 @@ export class WorldSystem {
       seg.zStart += moveZ;
       if (seg.zStart > SEGMENT_LENGTH + 45) {
         seg.zStart -= totalLen;
-        // Dynamically switch biome right on the far horizon for a seamless valley <-> jungle <-> desert transition!
+        // Dynamically switch biome right on the far horizon for a seamless valley <-> jungle transition!
         const horizonDistM = distanceM + Math.max(0, -seg.zStart);
         this.applySegmentBiome(seg, this.getBiomeAtDistance(horizonDistM));
       }
       seg.group.position.z = seg.zStart;
 
-      // Smoothly tint segment ground (desert segments use dedicated sand dune texture!)
+      // Tint grass softly toward lush safari green in jungle zone
       for (const gm of seg.grassMats) {
-        if (seg.biome === 'desert') {
-          gm.color.copy(this.desertSandTint);
-        } else {
-          gm.color.copy(this._tmpGroundTint);
-        }
+        gm.color.lerpColors(this.baseGrassTint, this.jungleGrassTint, jungleBlend);
       }
 
       // Smoothly spin valley wind turbines & animate visible nearby valley tree birds

@@ -4,8 +4,8 @@ import { BIRD_PALETTES } from './birdBuilder';
 import { buildPlayerCar, type PlayerCarRig } from './carBuilder';
 import {
   isPlayerCarReady,
-  preloadGlb,
   preloadPlayerCar,
+  preloadTrafficSequentially,
   startGarageBackgroundPreload,
 } from './glbCarLoader';
 import { drawLocationPinTag, TAG_CANVAS_H, TAG_CANVAS_W } from './carTag';
@@ -47,7 +47,7 @@ import {
   type SaveData,
   type TrafficMode,
 } from './types';
-import { WorldSystem, type WorldBiome } from './worldSystem';
+import { WorldSystem } from './worldSystem';
 
 interface RivalCarSlot {
   rig: PlayerCarRig;
@@ -166,7 +166,7 @@ export class GameEngine {
   private revivesUsed = 0;
   private isNewBest = false;
   private elapsedRun = 0;
-  private lastBiome: WorldBiome = 'valley';
+  private lastBiome: 'valley' | 'jungle' = 'valley';
 
   // Particle pool
   private readonly particles: Particle[] = [];
@@ -344,12 +344,17 @@ export class GameEngine {
     this.rebuildPlayerCar();
     this.applyEnvironmentAndTraffic();
     this.resetRunState();
-    // Preload lightweight traffic GLBs in the background for instant highway flow
-    preloadGlb('/traffic_car/corolla_2020.glb');
-    preloadGlb('/traffic_car/celsior.glb');
-    preloadGlb('/traffic_car/mini_jcw.glb');
-    preloadGlb('/traffic_car/porsche_taycan.glb');
-    preloadGlb('/traffic_car/tata_signa_truck.glb');
+    // Prioritize the player's home-screen car FIRST; only preload traffic GLBs
+    // sequentially afterwards so slow connections show the car immediately!
+    void preloadPlayerCar(this.getCurrentCarSpec()).finally(() => {
+      preloadTrafficSequentially([
+        '/traffic_car/celsior.glb',
+        '/traffic_car/tata_signa_truck.glb',
+        '/traffic_car/mini_jcw.glb',
+        '/traffic_car/porsche_taycan.glb',
+        '/traffic_car/corolla_2020.glb',
+      ]);
+    });
 
     // Seed ambient traffic behind menu for lively entrance
     for (let i = 0; i < 6; i++) {
@@ -2504,8 +2509,6 @@ export class GameEngine {
       this.lastBiome = activeBiome;
       if (activeBiome === 'jungle') {
         this.emitCallout('EMERALD SAFARI!', 'GIRAFFES • HIPPOS • ELEPHANTS', 'yield');
-      } else if (activeBiome === 'desert') {
-        this.emitCallout('SUNBURST DUNES!', 'CACTI • ADOBE VILLAGE • DUNES', 'checkpoint');
       } else {
         this.emitCallout('BREEZEWAY RIDGE', 'BACK TO THE WINDMILLS', 'checkpoint');
       }
@@ -2573,6 +2576,7 @@ export class GameEngine {
       rain: this.getActiveTheme() === 'night',
       horn: hornInput,
       slowMo: this.isFocusActive,
+      carId: carSpec.id,
     });
 
     this.emitHudThrottled(rawDt);

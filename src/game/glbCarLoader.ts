@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CarModelId, CarSpec } from './types';
 
@@ -152,6 +153,7 @@ interface OptimizedTemplate {
 }
 
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
 const gltfCache = new Map<string, Promise<GLTF>>();
 const templateCache = new Map<string, Promise<OptimizedTemplate>>();
 const readyTemplateKeys = new Set<string>();
@@ -344,11 +346,29 @@ function buildOptimizedTemplate(
   const unmerged = new THREE.Group();
   const finalBox = new THREE.Box3();
 
+  const dequantizeAttr = (geom: THREE.BufferGeometry, name: string) => {
+    const attr = geom.getAttribute(name);
+    if (!attr) return;
+    if (attr instanceof THREE.BufferAttribute && attr.array instanceof Float32Array && !attr.normalized) return;
+    const itemSize = attr.itemSize;
+    const out = new Float32Array(attr.count * itemSize);
+    for (let i = 0; i < attr.count; i++) {
+      out[i * itemSize] = attr.getX(i);
+      if (itemSize > 1) out[i * itemSize + 1] = attr.getY(i);
+      if (itemSize > 2) out[i * itemSize + 2] = attr.getZ(i);
+      if (itemSize > 3) out[i * itemSize + 3] = attr.getW(i);
+    }
+    geom.setAttribute(name, new THREE.BufferAttribute(out, itemSize));
+  };
+
   inner.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh) || !obj.visible || !obj.geometry) return;
     if (Array.isArray(obj.material)) {
       const m = obj.clone();
       m.geometry = obj.geometry.clone();
+      dequantizeAttr(m.geometry, 'position');
+      dequantizeAttr(m.geometry, 'normal');
+      dequantizeAttr(m.geometry, 'uv');
       m.geometry.applyMatrix4(obj.matrixWorld);
       m.material = obj.material.map((sm) => getOptMat(sm));
       m.position.set(0, 0, 0);
@@ -372,13 +392,17 @@ function buildOptimizedTemplate(
       g.dispose();
       g = ni;
     }
-    g.applyMatrix4(obj.matrixWorld);
     // Keep only core rendering attributes to maximize batching & minimize VRAM
     for (const key of Object.keys(g.attributes)) {
       if (key !== 'position' && key !== 'normal' && key !== 'uv') {
         g.deleteAttribute(key);
       }
     }
+    // Safely dequantize Meshopt Int8/Int16/Uint16 attributes before applyMatrix4 & mergeGeometries
+    dequantizeAttr(g, 'position');
+    dequantizeAttr(g, 'normal');
+    dequantizeAttr(g, 'uv');
+    g.applyMatrix4(obj.matrixWorld);
     if (!g.attributes.normal) {
       g.computeVertexNormals();
     }
@@ -479,22 +503,37 @@ export function preloadPlayerCar(spec: CarSpec): Promise<void> {
 
 let garagePreloadStarted = false;
 /**
- * Quietly downloads & pre-merges all garage cars (2 concurrent at a time)
- * so switching cars in the Garage becomes instantaneous!
+ * Quietly downloads & pre-merges all garage cars sequentially (1 at a time)
+ * so the car the player clicks always gets full bandwidth!
  */
 export function startGarageBackgroundPreload(cars: CarSpec[], priorityCarId?: string): void {
   if (garagePreloadStarted) return;
   garagePreloadStarted = true;
   const queue = [...cars].sort((a, b) => (a.id === priorityCarId ? -1 : b.id === priorityCarId ? 1 : 0));
-  const workers = [0, 1].map(async () => {
+  void (async () => {
     while (queue.length > 0) {
       const next = queue.shift();
       if (!next) break;
       if (isPlayerCarReady(next)) continue;
       await preloadPlayerCar(next);
     }
-  });
-  void Promise.all(workers);
+  })();
+}
+
+/**
+ * Quietly preloads traffic GLBs one-by-one so they never starve the player's
+ * starter car on initial page load.
+ */
+export function preloadTrafficSequentially(urls: string[]): void {
+  void (async () => {
+    for (const url of urls) {
+      try {
+        await loadGlbCached(url);
+      } catch {
+        // Non-fatal
+      }
+    }
+  })();
 }
 
 function upgradeToClearcoat(srcMat: THREE.Material, paintHex: string, clearMap: boolean): THREE.MeshPhysicalMaterial {
