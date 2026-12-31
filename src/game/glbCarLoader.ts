@@ -72,16 +72,16 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     // LHD — steering wheel median x ≈ -0.370
     cockpitEye: [-0.37, 1.22, -0.32],
   },
-  mercedes_s: {
-    rotY: 0,
-    paintMats: ['paint'],
-    brakeMats: ['taillights', 'glass_taillights_red'],
-    glassMats: ['window_glass'],
-    mirrorMats: ['chrome_mirror'],
+  lexus_es300h: {
+    rotY: Math.PI,
+    paintMats: ['carpaint'],
+    brakeMats: ['red_glass'],
+    glassMats: ['windows', 'glass_d'],
+    mirrorMats: ['mirrors'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    // LHD — steering wheel median x ≈ -0.400
-    cockpitEye: [-0.39, 1.24, -0.26],
+    // LHD — steering wheel median x ≈ -0.363, live center rearview mirror
+    cockpitEye: [-0.36, 1.15, -0.26],
   },
   urus: {
     rotY: Math.PI,
@@ -113,15 +113,34 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     // LHD — steering wheel median x ≈ -0.393
     cockpitEye: [-0.38, 1.08, -0.28],
   },
-  gallardo: {
+  aventador_sv: {
     rotY: Math.PI,
-    paintMats: ['mmat_car_paint_03'],
-    brakeMats: ['mmat_lights1'],
-    glassMats: ['mmat_glass_004'],
+    paintMats: ['red_paint'],
+    brakeMats: ['red_glass'],
+    glassMats: ['window_material'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    // LHD — steering wheel median x ≈ -0.364
-    cockpitEye: [-0.36, 1.02, -0.38],
+    // LHD — ultra-low wedge roof header (1.01m), positioned cleanly below ceiling
+    cockpitEye: [-0.37, 0.88, -0.34],
+  },
+  revuelto: {
+    rotY: Math.PI,
+    paintMats: ['mat_carpaintmain'],
+    glassMats: ['vetro'],
+    hidePatterns: ['internal_ground_ao', 'shadow'],
+    clearPaintMap: true,
+    // LHD — X-aligned nose at -X rotated via rotY=PI + auto +PI/2
+    cockpitEye: [-0.36, 0.94, -0.32],
+  },
+  mclaren_artura: {
+    rotY: Math.PI,
+    paintMats: ['paint_material1'],
+    brakeMats: ['red_glass'],
+    glassMats: ['window_material1'],
+    hidePatterns: ['shadow', 'ground_ao'],
+    clearPaintMap: true,
+    // LHD — verified minD 0.128m > camera near plane 0.12m
+    cockpitEye: [-0.37, 0.96, -0.34],
   },
 };
 

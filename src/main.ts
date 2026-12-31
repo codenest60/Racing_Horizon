@@ -7,6 +7,7 @@ inject();
 import { drawMultiplayerMinimap, drawOnlineMinimap } from './game/minimap';
 import {
   CARS,
+  CUSTOM_PAINT_PRICE,
   getCarTierMultiplier,
   getUpgradeCost,
   HEART_DISTANCE_STEP_M,
@@ -274,6 +275,37 @@ function renderGarage(): void {
     });
     paintList.appendChild(btn);
   }
+
+  // Custom Color Picker Plate ($500 unlock)
+  const customUnlocked = save.unlockedPaints.includes('custom');
+  const isCustomSelected = Boolean(activeHex && !PAINTS.some((p) => p.hex.toLowerCase() === activeHex.toLowerCase()));
+  const customWrap = document.createElement('label');
+  customWrap.className = `paint-swatch paint-custom${isCustomSelected ? ' selected' : ''}${customUnlocked ? '' : ' locked'}`;
+  customWrap.title = customUnlocked ? 'Custom Color Picker' : `Custom Color Picker ($${CUSTOM_PAINT_PRICE})`;
+
+  const colorInput = document.createElement('input');
+  colorInput.type = 'color';
+  colorInput.className = 'paint-custom-input';
+  colorInput.value = activeHex && /^#[0-9a-fA-F]{6}$/.test(activeHex) ? activeHex : '#38bdf8';
+
+  if (customUnlocked) {
+    colorInput.addEventListener('input', () => {
+      engine.applyCustomPaint(colorInput.value);
+    });
+    colorInput.addEventListener('change', () => {
+      engine.applyCustomPaint(colorInput.value);
+      renderGarage();
+    });
+  } else {
+    colorInput.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (engine.unlockCustomPaint()) {
+        renderGarage();
+      }
+    });
+  }
+  customWrap.appendChild(colorInput);
+  paintList.appendChild(customWrap);
 
   // Upgrades
   const upgList = $('upgrade-list');

@@ -68,7 +68,7 @@ export interface TrafficCar {
 }
 
 const VEHICLE_PALETTE = [
-  '#f8fafc', '#cbd5e1', '#64748b', '#1e293b', '#dc2626',
+  '#f8fafc', '#cbd5e1', '#64748b', '#dc2626',
   '#2563eb', '#0284c7', '#16a34a', '#ca8a04', '#ea580c',
   '#7c3aed', '#be123c', '#0f766e',
 ];
@@ -982,8 +982,9 @@ export class TrafficSystem {
   }
 
   private canSpawnWorldAt(lane: number, distM: number, minGap: number, playerDists: number[]): boolean {
+    // Never spawn inside any player's visible windshield zone (or right behind their bumper)
     for (const pd of playerDists) {
-      if (Math.abs(pd - distM) < 15) return false;
+      if (distM >= pd - 45 && distM <= pd + 285) return false;
     }
     for (const c of this.cars) {
       if (c.flying) continue;
@@ -1233,8 +1234,8 @@ export class TrafficSystem {
         existing.yieldingToPlayer = yieldingToPlayer;
         existing.netTargetX = x;
         existing.netTargetDistM = distM;
-        // Snap immediately if desynced by a large distance (e.g. first join)
-        if (Math.abs((existing.distM ?? distM) - distM) > 25) {
+        // Snap immediately only if wildly desynced (e.g. first join); otherwise lerp smoothly
+        if (Math.abs((existing.distM ?? distM) - distM) > 60) {
           existing.distM = distM;
           existing.x = x;
           existing.z = myDistM - distM;
@@ -1306,9 +1307,9 @@ export class TrafficSystem {
       }
     }
 
-    // Pack-aware spawning so both leading and trailing players share the same busy highway
+    // Pack-aware horizon spawning: always spawn far beyond fog & outside every player's windshield view!
     const activeCount = this.cars.filter((c) => !c.flying).length;
-    const maxCars = Math.min(34, Math.round(14 + difficultyIntensity * 5 + Math.min(12, span / 85)));
+    const maxCars = Math.min(40, Math.round(18 + difficultyIntensity * 6 + Math.min(14, span / 85)));
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && activeCount < maxCars) {
       let targetPd = maxDist;
@@ -1319,7 +1320,7 @@ export class TrafficSystem {
           for (const c of this.cars) {
             if (c.flying) continue;
             const cd = c.distM ?? 0;
-            if (cd > pd - 15 && cd < pd + 250) count++;
+            if (cd > pd - 15 && cd < pd + 320) count++;
           }
           if (count < fewest) {
             fewest = count;
@@ -1327,9 +1328,12 @@ export class TrafficSystem {
           }
         }
       }
-      const spawnDist = targetPd + 195 + this.rand() * 45;
+      const jitter = this.rand() * 55;
+      const candDist = targetPd + 320 + jitter;
+      const blockedForOther = playerDists.some((pd) => candDist >= pd - 45 && candDist <= pd + 285);
+      const spawnDist = blockedForOther ? maxDist + 320 + jitter : candDist;
       this.trySpawnWorld(spawnDist, playerDists, trafficMode, difficultyIntensity, myDistM);
-      this.spawnTimer = Math.max(0.28, (0.58 + this.rand() * 0.42) * (1 - difficultyIntensity * 0.25));
+      this.spawnTimer = Math.max(0.28, (0.56 + this.rand() * 0.4) * (1 - difficultyIntensity * 0.25));
     }
 
     for (let i = this.cars.length - 1; i >= 0; i--) {
@@ -1386,8 +1390,8 @@ export class TrafficSystem {
 
       this.updateCarMeshVisual(c, dt, myDistM, blinkOn);
 
-      // Despawn far behind trailing player or far ahead of lead player
-      if ((c.distM ?? 0) < minDist - 70 || (c.distM ?? 0) > maxDist + 290) {
+      // Despawn far behind trailing player or far ahead of lead player (past spawn horizon)
+      if ((c.distM ?? 0) < minDist - 70 || (c.distM ?? 0) > maxDist + 450) {
         this.group.remove(c.group);
         this.cars.splice(i, 1);
       }
@@ -1912,14 +1916,19 @@ export class TrafficSystem {
         ? this.rand() < 0.55
           ? { url: '/traffic_car/corolla_2020.glb', len: spec.l, rotY: Math.PI, paintMats: ['paint_color'] }
           : { url: '/traffic_car/celsior.glb', len: spec.l, rotY: Math.PI, paintMats: ['racingaero03color00_body', 'racingaero02color04_bonnet'] }
-        : kind === 'hatch'
-        ? { url: '/traffic_car/mini_jcw.glb', len: spec.l, rotY: Math.PI, paintMats: ['mini_gpcarpaint'] }
         : kind === 'coupe'
-        ? { url: '/traffic_car/porsche_taycan.glb', len: spec.l, rotY: Math.PI, paintMats: ['carpaint'] }
+        ? (() => {
+            const cr = this.rand();
+            if (cr < 0.38) return { url: '/traffic_car/porsche_taycan.glb', len: spec.l, rotY: Math.PI, paintMats: ['carpaint'] };
+            if (cr < 0.72) return { url: '/traffic_car/bmw_m3_e36.glb', len: 4.43, rotY: Math.PI, paintMats: ['paint_shader_opaque', 'paint_shader_nodecal_opaque'] };
+            return { url: '/traffic_car/bmw_m3_gtr.glb', len: 4.61, rotY: Math.PI, paintMats: ['body'] };
+          })()
         : kind === 'suv'
         ? { url: '/traffic_car/jeep_trackhawk.glb', len: spec.l, rotY: Math.PI, paintMats: ['paint_material'] }
         : kind === 'truck'
         ? { url: '/traffic_car/tata_signa_truck.glb', len: spec.l, rotY: Math.PI, paintMats: [] }
+        : kind === 'bus'
+        ? { url: '/traffic_car/vanhool_bus.glb', len: spec.l, rotY: Math.PI, paintMats: [] }
         : null;
 
     if (glbChoice) {
@@ -1947,9 +1956,8 @@ export class TrafficSystem {
   private pickRandomKind(oncoming: boolean): TrafficKind {
     const r = this.rand();
     if (!oncoming && r < 0.11) return 'rickshaw'; // Iconic Bangladeshi rickshaw on same-direction lanes!
-    if (r < 0.30) return 'sedan';
-    if (r < 0.49) return 'hatch';
-    if (r < 0.68) return 'suv';
+    if (r < 0.36) return 'sedan';
+    if (r < 0.59) return 'suv';
     if (r < 0.82) return 'coupe';
     if (r < 0.93 || oncoming) return 'truck';
     return 'bus';
@@ -1990,7 +1998,8 @@ export class TrafficSystem {
   }
 
   private trySpawn(trafficMode: TrafficMode, intensity: number): void {
-    const spawnZ = -195 - this.rand() * 45;
+    // Spawn beyond horizon fog (Day 360m / Sunset 310m / Night 250m) so cars fade in naturally with zero pop-in
+    const spawnZ = -325 - this.rand() * 55;
     const lane = Math.floor(this.rand() * 4);
     const oncoming = trafficMode === 'twoway' && lane < 2;
     const kind = this.pickRandomKind(oncoming);
@@ -2134,9 +2143,9 @@ export class TrafficSystem {
       }
     }
 
-    // Adaptive spawning based on difficulty & player speed
+    // Adaptive spawning based on difficulty & player speed (scaled for the wider 380m horizon)
     this.spawnTimer -= dt;
-    const maxCars = Math.min(18, Math.round(10 + difficultyIntensity * 6));
+    const maxCars = Math.min(24, Math.round(14 + difficultyIntensity * 8));
     if (this.spawnTimer <= 0 && this.cars.length < maxCars) {
       this.trySpawn(trafficMode, difficultyIntensity);
       const speedFactor = Math.max(0.45, 38 / Math.max(20, playerSpeedMps));
@@ -2239,8 +2248,8 @@ export class TrafficSystem {
 
       c.group.position.set(c.x, 0, c.z);
 
-      // Despawn far behind or way ahead
-      if (c.z > 32 || c.z < -265) {
+      // Despawn far behind or past the extended spawn horizon
+      if (c.z > 32 || c.z < -420) {
         this.group.remove(c.group);
         this.cars.splice(i, 1);
       }

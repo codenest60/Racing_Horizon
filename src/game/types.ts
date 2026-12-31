@@ -155,11 +155,13 @@ export type CarModelId =
   | 'tesla_model_s'
   | 'jeep_wrangler'
   | 'byd_seal'
-  | 'mercedes_s'
+  | 'lexus_es300h'
   | 'urus'
   | 'lexus_lc500'
   | 'porsche_gt4'
-  | 'gallardo';
+  | 'aventador_sv'
+  | 'revuelto'
+  | 'mclaren_artura';
 
 export interface CarSpec {
   id: CarModelId;
@@ -375,9 +377,9 @@ export const CARS: CarSpec[] = [
     glbUrl: '/models/byd_seal.glb',
   },
   {
-    id: 'mercedes_s',
-    name: 'MERCEDES S-CLASS',
-    tagline: 'Flagship Luxury Autobahn',
+    id: 'lexus_es300h',
+    name: 'LEXUS ES 300H',
+    tagline: '2025 Luxury Hybrid Sedan',
     price: 7400,
     baseSpeedKmh: 230,
     baseAccel: 16.8,
@@ -385,14 +387,14 @@ export const CARS: CarSpec[] = [
     baseBraking: 45,
     baseNitroPower: 20,
     bodyStyle: 'sedan',
-    interiorAccent: '#60a5fa',
-    enginePitch: 0.78,
-    length: 5.08,
-    width: 1.96,
-    height: 1.48,
-    wheelRadius: 0.36,
-    defaultColor: '#1f2937',
-    glbUrl: '/models/mercedes_s.glb',
+    interiorAccent: '#f59e0b',
+    enginePitch: 0.86,
+    length: 4.97,
+    width: 1.87,
+    height: 1.44,
+    wheelRadius: 0.35,
+    defaultColor: '#334155',
+    glbUrl: '/models/lexus_es300h.glb',
   },
   {
     id: 'urus',
@@ -455,9 +457,9 @@ export const CARS: CarSpec[] = [
     glbUrl: '/models/porsche_gt4.glb',
   },
   {
-    id: 'gallardo',
-    name: 'LAMBORGHINI GALLARDO',
-    tagline: 'LP560-4 V10 Spyder',
+    id: 'aventador_sv',
+    name: 'LAMBORGHINI AVENTADOR SV',
+    tagline: 'LP750-4 V12 Supercar',
     price: 22500,
     baseSpeedKmh: 315,
     baseAccel: 23.2,
@@ -465,16 +467,58 @@ export const CARS: CarSpec[] = [
     baseBraking: 56,
     baseNitroPower: 26,
     bodyStyle: 'hyper',
+    interiorAccent: '#ef4444',
+    enginePitch: 1.24,
+    length: 4.78,
+    width: 2.03,
+    height: 1.14,
+    wheelRadius: 0.34,
+    defaultColor: '#ef4444',
+    glbUrl: '/models/aventador_sv.glb',
+  },
+  {
+    id: 'revuelto',
+    name: 'LAMBORGHINI REVUELTO',
+    tagline: 'V12 Hybrid Hypercar',
+    price: 28500,
+    baseSpeedKmh: 335,
+    baseAccel: 25.0,
+    baseHandling: 1.36,
+    baseBraking: 59,
+    baseNitroPower: 28,
+    bodyStyle: 'hyper',
     interiorAccent: '#f97316',
-    enginePitch: 1.22,
-    length: 4.38,
+    enginePitch: 1.28,
+    length: 4.95,
+    width: 2.03,
+    height: 1.16,
+    wheelRadius: 0.35,
+    defaultColor: '#f97316',
+    glbUrl: '/models/revuelto.glb',
+  },
+  {
+    id: 'mclaren_artura',
+    name: 'MCLAREN ARTURA SPIDER',
+    tagline: '2025 V6 Hybrid Convertible',
+    price: 34000,
+    baseSpeedKmh: 350,
+    baseAccel: 26.8,
+    baseHandling: 1.4,
+    baseBraking: 62,
+    baseNitroPower: 30,
+    bodyStyle: 'hyper',
+    interiorAccent: '#38bdf8',
+    enginePitch: 1.14,
+    length: 4.54,
     width: 1.98,
     height: 1.19,
     wheelRadius: 0.34,
-    defaultColor: '#f97316',
-    glbUrl: '/models/gallardo.glb',
+    defaultColor: '#38bdf8',
+    glbUrl: '/models/mclaren_artura.glb',
   },
 ];
+
+export const CUSTOM_PAINT_PRICE = 500;
 
 export const PAINTS: PaintOption[] = [
   { id: 'crimson', name: 'Crimson', hex: '#e11d48', price: 0 },
@@ -483,7 +527,6 @@ export const PAINTS: PaintOption[] = [
   { id: 'solar', name: 'Solar', hex: '#f97316', price: 450 },
   { id: 'emerald', name: 'Emerald', hex: '#10b981', price: 550 },
   { id: 'violet', name: 'Violet', hex: '#8b5cf6', price: 750 },
-  { id: 'gold', name: 'Apex Gold', hex: '#eab308', price: 1100 },
   { id: 'stealth', name: 'Stealth', hex: '#1e293b', price: 900 },
 ];
 

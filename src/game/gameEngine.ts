@@ -18,6 +18,7 @@ import { TrafficSystem } from './trafficSystem';
 import { VoiceChat, type VoiceSignalPayload } from './voiceChat';
 import {
   CARS,
+  CUSTOM_PAINT_PRICE,
   getCarById,
   getCarTierMultiplier,
   getChanceOrdinal,
@@ -125,6 +126,8 @@ export class GameEngine {
   private mpBumpCooldown = 0;
   private mpTrafficHitCooldown = 0;
   private mpHitCalloutCooldown = 0;
+  private mpSecretHoldSec = 0;
+  private mpSecretBoostTimer = 0;
   private wiperPhase = 0;
   private cameraShake = 0;
   private nearMissPunch = 0;
@@ -359,8 +362,10 @@ export class GameEngine {
       preloadTrafficSequentially([
         '/traffic_car/celsior.glb',
         '/traffic_car/tata_signa_truck.glb',
-        '/traffic_car/mini_jcw.glb',
+        '/traffic_car/vanhool_bus.glb',
         '/traffic_car/porsche_taycan.glb',
+        '/traffic_car/bmw_m3_e36.glb',
+        '/traffic_car/bmw_m3_gtr.glb',
         '/traffic_car/corolla_2020.glb',
       ]);
     });
@@ -843,6 +848,8 @@ export class GameEngine {
 
   private finishLeavingMpToMenu(): void {
     this.voice.stopSession();
+    this.mpSecretHoldSec = 0;
+    this.mpSecretBoostTimer = 0;
     this.mpActive = false;
     this.mpMatchStarted = false;
     this.mpPlayers.clear();
@@ -1862,6 +1869,34 @@ export class GameEngine {
     return true;
   }
 
+  public unlockCustomPaint(): boolean {
+    this.audio.unlock();
+    if (this.save.unlockedPaints.includes('custom')) return true;
+    if (this.save.cash < CUSTOM_PAINT_PRICE) {
+      this.audio.playUiClick(240);
+      return false;
+    }
+    this.save.cash -= CUSTOM_PAINT_PRICE;
+    this.save.unlockedPaints.push('custom');
+    this.audio.playUpgrade();
+    this.persist();
+    this.emitHud();
+    return true;
+  }
+
+  public applyCustomPaint(hex: string): boolean {
+    if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
+    if (!this.save.unlockedPaints.includes('custom')) {
+      if (!this.unlockCustomPaint()) return false;
+    }
+    const clean = hex.toLowerCase();
+    this.save.selectedPaint[this.getGaragePreviewCarId()] = clean;
+    this.playerCar.setPaint(clean);
+    this.persist();
+    this.emitHud();
+    return true;
+  }
+
   private resetRunState(): void {
     this.clearInputs();
     this.playerX = this.save.trafficMode === 'twoway' ? LANE_CENTERS[2] : LANE_CENTERS[1];
@@ -1905,6 +1940,8 @@ export class GameEngine {
     this.mpBumpCooldown = 0;
     this.mpTrafficHitCooldown = 0;
     this.mpHitCalloutCooldown = 0;
+    this.mpSecretHoldSec = 0;
+    this.mpSecretBoostTimer = 0;
     this.cameraShake = 0;
     this.nearMissPunch = 0;
     this.resetHoodBird();
@@ -2347,9 +2384,32 @@ export class GameEngine {
       if (this.highBeamFlashTimer <= 0) this.updateHeadlightIntensity();
     }
 
+    // Secret Play with Friends boost: hold Shift + Enter + Delete (or Backspace on Mac) for 5s -> +50 km/h for 2 min
+    if (this.mpActive) {
+      const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      const enterHeld = this.keys.has('Enter') || this.keys.has('NumpadEnter');
+      const deleteHeld = this.keys.has('Delete') || this.keys.has('Backspace');
+      if (shiftHeld && enterHeld && deleteHeld) {
+        this.mpSecretHoldSec += rawDt;
+        if (this.mpSecretHoldSec >= 5) {
+          this.mpSecretHoldSec = 0;
+          this.mpSecretBoostTimer = 120;
+        }
+      } else {
+        this.mpSecretHoldSec = 0;
+      }
+      if (this.mpSecretBoostTimer > 0) {
+        this.mpSecretBoostTimer = Math.max(0, this.mpSecretBoostTimer - rawDt);
+      }
+    } else {
+      this.mpSecretHoldSec = 0;
+      this.mpSecretBoostTimer = 0;
+    }
+
     // Speed & Nitro physics
     this.isNitroActive = nitroInput && this.nitro > 0.05 && this.speedMps > 10;
-    const maxSpeedMps = stats.topSpeedKmh / 3.6;
+    const secretBonusMps = this.mpActive && this.mpSecretBoostTimer > 0 ? 50 / 3.6 : 0;
+    const maxSpeedMps = stats.topSpeedKmh / 3.6 + secretBonusMps;
     const activeMaxSpeed = this.isNitroActive ? maxSpeedMps + NITRO_BONUS_MPS : maxSpeedMps;
 
     if (this.isNitroActive) {

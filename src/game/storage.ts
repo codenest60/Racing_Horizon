@@ -57,15 +57,17 @@ export function loadSave(): SaveData {
       corolla_2020: 'corolla_2005',
       celsior: 'tesla_model_s',
       volvo_xc60: 'jeep_wrangler',
-      volvo_s90: 'mercedes_s',
+      volvo_s90: 'lexus_es300h',
       apex_rs4: 'byd_seal',
       audi_a6: 'byd_seal',
       bmw_5: 'tesla_model_s',
       bmw_e34: 'tesla_model_s',
-      bmw_7: 'mercedes_s',
+      bmw_7: 'lexus_es300h',
+      mercedes_s: 'lexus_es300h',
       valkyrie_v8: 'urus',
-      phantom_gtx: 'gallardo',
-      supra: 'gallardo',
+      phantom_gtx: 'aventador_sv',
+      supra: 'aventador_sv',
+      gallardo: 'aventador_sv',
     };
     const migratedOwned = Array.isArray(parsed.ownedCars)
       ? Array.from(
