@@ -80,8 +80,8 @@ export const GLB_CAR_CONFIGS: Record<CarModelId, GlbModelConfig> = {
     mirrorMats: ['mirrors'],
     hidePatterns: ['shadow', 'ground_ao'],
     clearPaintMap: true,
-    // LHD — steering wheel median x ≈ -0.363, live center rearview mirror
-    cockpitEye: [-0.36, 1.15, -0.26],
+    // LHD — steering wheel median x ≈ -0.363, top y = 1.073; live center rearview mirror
+    cockpitEye: [-0.36, 1.16, -0.26],
   },
   urus: {
     rotY: Math.PI,
@@ -307,17 +307,22 @@ function buildOptimizedTemplate(
   if (cfg.rotZ) inner.rotation.z = cfg.rotZ;
   inner.updateMatrixWorld(true);
 
+  // Compute exact transformed vertex bounds (avoids rotated-tire AABB corners floating cars above Y=0)
   const rawBox = new THREE.Box3();
-  const tmpBox = new THREE.Box3();
-  inner.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.visible && obj.geometry) {
-      obj.geometry.computeBoundingBox();
-      if (obj.geometry.boundingBox) {
-        tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
-        rawBox.union(tmpBox);
+  const tmpVec = new THREE.Vector3();
+  const computeVertexBounds = (rootObj: THREE.Object3D, out: THREE.Box3) => {
+    out.makeEmpty();
+    rootObj.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.visible || !obj.geometry) return;
+      const pos = obj.geometry.getAttribute('position');
+      if (!pos) return;
+      for (let i = 0; i < pos.count; i++) {
+        tmpVec.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+        out.expandByPoint(tmpVec);
       }
-    }
-  });
+    });
+  };
+  computeVertexBounds(inner, rawBox);
   if (rawBox.isEmpty()) rawBox.setFromObject(inner);
 
   const size = new THREE.Vector3();
@@ -329,13 +334,7 @@ function buildOptimizedTemplate(
   if (size.x > size.z * 1.2) {
     inner.rotation.y += Math.PI / 2;
     inner.updateMatrixWorld(true);
-    rawBox.makeEmpty();
-    inner.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.visible && obj.geometry && obj.geometry.boundingBox) {
-        tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
-        rawBox.union(tmpBox);
-      }
-    });
+    computeVertexBounds(inner, rawBox);
     rawBox.getSize(size);
     rawBox.getCenter(center);
   }
